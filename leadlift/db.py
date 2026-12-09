@@ -20,7 +20,7 @@ import logging
 _logger = get_logger("db")
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 # ---------------------------------------------------------------------------
@@ -391,6 +391,46 @@ def _run_migrations(conn: sqlite3.Connection) -> None:
             CREATE UNIQUE INDEX IF NOT EXISTS idx_inquiries_source_message
             ON inquiries(source, source_message_id)
             WHERE source_message_id IS NOT NULL AND source_message_id != ''
+        """)
+
+    if current_version < 5:
+        inquiry_cols = [row[1] for row in conn.execute("PRAGMA table_info(inquiries)").fetchall()]
+        if "customer_id" not in inquiry_cols:
+            conn.execute("ALTER TABLE inquiries ADD COLUMN customer_id TEXT REFERENCES customers(customer_id)")
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS customers (
+                customer_id TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                email TEXT,
+                phone TEXT,
+                organization TEXT,
+                merged_into TEXT REFERENCES customers(customer_id),
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_customers_email ON customers(email);
+            CREATE TABLE IF NOT EXISTS customer_notes (
+                note_id TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES customers(customer_id),
+                note TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE TABLE IF NOT EXISTS communication_templates (
+                template_id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL,
+                body TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE TABLE IF NOT EXISTS saved_views (
+                view_id TEXT PRIMARY KEY, name TEXT NOT NULL, filters_json TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE TABLE IF NOT EXISTS audit_events (
+                event_id TEXT PRIMARY KEY, action TEXT NOT NULL, entity_type TEXT NOT NULL,
+                entity_id TEXT NOT NULL, details_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE TABLE IF NOT EXISTS followup_rules (
+                rule_id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL,
+                delay_hours INTEGER NOT NULL CHECK(delay_hours BETWEEN 1 AND 8760),
+                active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))
+            );
         """)
 
     _set_schema_version_on_conn(conn, SCHEMA_VERSION)

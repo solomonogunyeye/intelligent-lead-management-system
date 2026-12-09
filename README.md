@@ -1,126 +1,63 @@
-# Intelligent Lead Management & Follow-Up System
+# LEADLIFT
 
-An AI-powered application for managing and tracking customer inquiries across multiple channels including Gmail, WhatsApp, Instagram, Telegram, Facebook Messenger, and website forms. Automatically captures, prioritizes, and tracks customer inquiries with AI-powered insights and automated follow-up reminders.
+LEADLIFT is a Streamlit customer-inquiry manager for small service businesses. It preserves the existing channel adapters, encrypted SQLCipher persistence, AI-assisted extraction/drafting, inquiry workflows, follow-ups and reporting. This release adds a versioned customer-workspace foundation and reusable services for profiles, explicit customer merges, notes, templates and saved filters.
 
-## 📸 Preview
+## Requirements and setup
 
-![Leadlift Screenshot](assets/screenshots/screenshot.png)
+- Python 3.10+
+- A working SQLCipher build (`sqlcipher3` Python package)
+- A functioning OS secure keyring backend (Windows Credential Manager, macOS Keychain, or Linux Secret Service); the application must fail closed if key access is unavailable.
 
-## ✨ Features
-
-- **Multi-Channel Intake**: Capture inquiries from Gmail, WhatsApp, Instagram, Facebook Messenger, Telegram, and website forms
-- **AI-Powered Processing**: AI-driven analysis of inquiry content to extract key information, sentiment, and intent
-- **Automatic Deduplication**: Intelligent duplicate detection prevents duplicate inquiries from cluttering your pipeline
-- **Follow-Up Management**: Track and manage follow-up tasks with due dates and status tracking
-- **Response Drafting**: AI-generated response drafts for quick customer communication
-- **Dashboard & Reporting**: Visual dashboard with inquiry statistics, source breakdown, and priority distribution
-- **SQLCipher Encryption**: All data stored in encrypted SQLite databases for security
-- **Test Coverage**: Comprehensive test suite covering database integrity, backup/recovery, dashboard rendering, and UI rendering
-
-## 🚀 Quick Start
-
-### Prerequisites
-
-- Python 3.10 or higher
-- SQLCipher (included via `sqlcipher3` package)
-
-### Installation
-
-```bash
-# Clone the repository
-git clone https://github.com/solomonogunyeye/intelligent-lead-management-system.git
-cd intelligent-lead-management-system
-
-# Install dependencies
-pip install -e .
-
-# For browser adapter support:
-pip install -e ".[browser]"
-
-# For Gmail integration:
-pip install -e ".[gmail]"
-```
-
-### Running the Application
-
-```bash
-# Initialize the database
+```sh
+python -m venv .venv
+. .venv/bin/activate              # Windows: .venv\\Scripts\\activate
+python -m pip install --upgrade pip
+python -m pip install -e .
+cp .env.example .env              # review settings; never put secrets in source control
 python run.py init-db
-
-# Start the application
 python run.py
 ```
 
-The application will be available at `http://localhost:8503`.
+Open http://localhost:8503. Optional adapters require their extras, e.g. `pip install -e '.[browser]'` or `pip install -e '.[gmail]'`. Configure integrations only through their documented secure credentials/configuration mechanisms. No communication is automatically sent by template or AI draft functionality.
 
-### Environment Configuration
+## Current application architecture
 
-Copy `.env.example` to `.env` and configure as needed:
+- `run.py` starts the Streamlit application and database commands.
+- `leadlift/ui.py` provides the user interface and routes existing dashboard, inquiry, follow-up, intake, intelligence, reports and settings workflows.
+- `leadlift/adapters/` provides manual, browser, CSV and messaging/social intake integrations.
+- `leadlift/ai/` processes inquiry text and validates AI extraction/draft output. Customer content is untrusted; review drafts before use.
+- `leadlift/repository.py`, `models.py`, `tasks.py`, and `dashboard.py` implement business/data workflows.
+- `leadlift/db.py` initializes encrypted SQLCipher storage and runs schema migrations; `key_management.py` abstracts OS keyring access.
+- `leadlift/workspace.py` provides customer records/profile aggregation, human-reviewed possible duplicate search, confirmation-gated merges, notes, reusable draft templates and stored filter configurations.
 
-```bash
-cp .env.example .env
+Intake flows from channel adapters to validated inquiry models, deduplication and encrypted persistence; users review/manage inquiries and tasks; dashboard/reporting aggregates recorded data. Integrations can require external credentials/services and are not all verifiable offline.
+
+## Schema and migration
+
+Schema version 5 adds customer records, inquiry-to-customer association, notes, templates, saved-view storage, follow-up-rule configuration and audit events. Existing inquiry data is retained; the association starts unset and must not be inferred or merged automatically. Database migration code is in `leadlift/db.py`. Back up the encrypted database using the existing recovery procedures before upgrades. Do not copy the live database file as a backup: SQLCipher/WAL consistency and key lifecycle must be considered. The new schema tables are a foundation; not all requested administration and lifecycle screens are implemented in this release.
+
+## Security notes
+
+Encrypted storage is dependent on SQLCipher and a supported OS keyring. Do not weaken this requirement or put database keys in `.env`. Exports may contain sensitive customer information; restrict access and storage. Template and note content is untrusted text. `workspace.merge_customers` requires explicit confirmation and records an audit event. This is a locally operated single-workspace application; source inspection does not establish a multi-user authorization model. Do not expose it to an untrusted network without adding and independently testing authentication, authorization, CSRF/session, and deployment controls. No claim of complete security is made.
+
+See `docs/ENGINEERING_STATUS.md` for implemented scope, audit limitations and verification status.
+
+## Tests
+
+```sh
+python -m pip install -e '.[dev]'
+python -m pytest -q
 ```
 
-Edit `.env` with your configuration values. Never commit actual credentials to version control.
+The repository's baseline suite could not be run in the implementation environment because pytest was not installed. Run the commands above in a provisioned environment before deployment. Start with `python run.py init-db` and validate the application against a disposable encrypted database before migrating valuable data.
 
----
+## Project structure
 
-## 🏗️ Architecture
-
-The application follows a modular architecture:
-
-```
-leadlift/
-├── __init__.py
-├── config.py          # Configuration management
-├── config.py          # Settings and configuration
-├── db.py              # Database layer with SQLCipher encryption
-├── key_management.py  # Encryption key management
-├── logging_config.py  # Logging configuration
-├── models.py          # Data models (Inquiry, FollowUpTask, ResponseDraft)
-├── repository.py      # Data access layer
-├── status.py          # Status tracking
-├── tasks.py           # Task and follow-up management
-├── ui.py              # Streamlit UI interface
-├── schema.sql         # Database schema
-├── adapters/
-│   ├── __init__.py
-│   ├── browser.py          # Website form intake
-│   ├── email.py            # Gmail integration
-│   ├── facebook.py         # Facebook Messenger
-│   ├── instagram.py      # Instagram Direct Messages
-│   ├── telegram.py         # Telegram Bot
-│   └── website_form.py   # Website form intake
-└── ai/
-    ├── __init__.py
-    ├── processor.py      # AI processing pipeline
-    └── validation.py     # Response validation
-tests/
-├── test_backup.py
-├── test_db_health.py
-├── test_db_integrity.py
-└── test_ui_rendering.py
+```text
+leadlift/       application, adapters, AI, persistence and UI
+assets/         project screenshots
+ tests/         unit and integration tests
+docs/           engineering status and security limitations
 ```
 
-## 🔒 Security
-
-- All data is stored in SQLCipher-encrypted SQLite databases
-- Encryption keys are managed securely via the system keyring
-- No credentials or secrets are stored in version control
-- Configuration is handled via `.env` files (see `.env.example`)
-
-## 🧪 Testing
-
-Run the test suite:
-
-```bash
-pytest tests/
-```
-
-## 📄 License
-
-This project is provided as-is for portfolio and educational purposes. Important information excluded under Non-disclosure.
-
----
-
-**Note**: This repository contains the application source code and tests. Database files, logs, and other runtime artifacts are not included in the repository.
+See `.env.example` for non-secret configuration names. Never package customer databases, credentials, key material or private certificates.
