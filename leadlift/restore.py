@@ -3,7 +3,7 @@ from __future__ import annotations
 import os, tempfile, uuid
 from datetime import datetime,timezone
 from pathlib import Path
-from leadlift.db import (_DATABASE_LIFECYCLE_LOCK,_connect_db,_run_migrations,
+from leadlift.db import (_DATABASE_LIFECYCLE_LOCK,_connect_db,_connect_backup_db,_run_migrations,
                          _get_schema_version_from_conn,SCHEMA_VERSION)
 from leadlift.config import get_settings
 from leadlift.key_management import get_db_key
@@ -14,11 +14,13 @@ _logger=get_logger("restore")
 
 def inspect_backup(path: str) -> dict:
     """Verify SQLCipher key, page integrity, foreign keys and migration compatibility."""
+    from leadlift.auth import authorize
+    authorize("read","backup",Path(path).name)
     settings=get_settings(); source=Path(path)
     expected=Path(settings.backup_dir).resolve()
     if source.is_symlink() or source.parent.resolve()!=expected or not source.name.startswith("leadlift_backup_") or source.suffix!=".db" or not source.is_file():
         raise ValueError("Select a regular LEADLIFT backup from the configured backup directory")
-    conn=_connect_db(source)
+    conn=_connect_backup_db(source)
     try:
         integrity=conn.execute("PRAGMA integrity_check").fetchone()[0]
         foreign=conn.execute("PRAGMA foreign_key_check").fetchall()
@@ -43,6 +45,8 @@ def restore_backup(path: str, *, confirmed: bool=False) -> dict:
     if confirmed is not True:
         raise ValueError("Explicit restore confirmation is required")
     settings=get_settings(); target=Path(settings.database_path).resolve()
+    from leadlift.auth import authorize
+    authorize("restore","database",target.name)
     backup=Path(path)
     if backup.is_symlink() or backup.parent.resolve()!=Path(settings.backup_dir).resolve() or not backup.name.startswith("leadlift_backup_") or backup.suffix!=".db" or not backup.is_file():
         raise ValueError("Select a regular LEADLIFT backup from the configured backup directory")
@@ -53,7 +57,7 @@ def restore_backup(path: str, *, confirmed: bool=False) -> dict:
     rollback=None
     try:
         with _DATABASE_LIFECYCLE_LOCK:
-            source=_connect_db(backup)
+            source=_connect_backup_db(backup)
             destination=None
             try:
                 destination=_connect_db(staging)

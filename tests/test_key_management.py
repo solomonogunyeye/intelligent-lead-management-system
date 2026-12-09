@@ -37,10 +37,29 @@ def test_get_secure_backend_fails_closed():
             pass
 
 
+def test_secure_backend_must_match_current_platform():
+    from leadlift.key_management import is_backend_for_platform
+    backend = WinVaultKeyring()
+    assert is_backend_for_platform(backend, "Windows")
+    assert not is_backend_for_platform(backend, "Linux")
+
+
+def test_get_secure_backend_rejects_native_backend_for_other_os():
+    backend = WinVaultKeyring()
+    with patch("leadlift.key_management.keyring.get_keyring", return_value=backend), \
+         patch("leadlift.key_management.platform.system", return_value="Linux"):
+        try:
+            get_secure_backend()
+            assert False, "Windows credential backend must not be accepted on Linux"
+        except InsecureKeyBackendError:
+            pass
+
+
 def test_get_db_key_retrieves_existing():
     backend = WinVaultKeyring()
     backend.get_password = lambda service, name: "a" * 64
     with patch("leadlift.key_management.keyring.get_keyring", return_value=backend), \
+         patch("leadlift.key_management.platform.system", return_value="Windows"), \
          patch.object(backend, "set_password", create=True) as set_mock:
         assert get_db_key() == "a" * 64
         set_mock.assert_not_called()
@@ -48,12 +67,15 @@ def test_get_db_key_retrieves_existing():
 
 def test_get_db_key_generates_and_stores():
     backend = WinVaultKeyring()
-    backend.get_password = lambda service, name: None
+    stored = {}
+    backend.get_password = lambda service, name: stored.get((service, name))
+    backend.set_password = lambda service, name, password: stored.__setitem__((service, name), password)
     with patch("leadlift.key_management.keyring.get_keyring", return_value=backend), \
-         patch.object(backend, "set_password", create=True) as set_mock:
+         patch("leadlift.key_management.platform.system", return_value="Windows"):
         key = get_db_key()
         assert len(key) == 64
-        set_mock.assert_called_once()
+        assert stored[("LEADLIFT_DB", "database_encryption_key")] == key
+        assert get_db_key() == key
 
 
 
@@ -61,6 +83,7 @@ def test_get_db_key_rejects_non_hex_material():
     import pytest
     backend = WinVaultKeyring()
     backend.get_password = lambda service, name: "z" * 64
-    with patch("leadlift.key_management.keyring.get_keyring", return_value=backend):
+    with patch("leadlift.key_management.keyring.get_keyring", return_value=backend), \
+         patch("leadlift.key_management.platform.system", return_value="Windows"):
         with pytest.raises(RuntimeError, match="unavailable"):
             get_db_key()

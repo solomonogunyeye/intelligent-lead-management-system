@@ -40,7 +40,7 @@ class TestDatabaseHealth:
         assert health["status"] == "healthy"
         assert health["integrity"] == "ok"
         assert health["foreign_keys"] == "ok"
-        assert health["schema_version"] == 6
+        assert health["schema_version"] == 7
         assert health["error"] is None
 
     def test_missing_database(self, temp_db):

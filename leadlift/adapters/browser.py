@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 from dataclasses import dataclass
 from enum import Enum
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 
 from bs4 import BeautifulSoup
 
@@ -93,17 +93,10 @@ CLOUD_METADATA_HOSTS = {
 
 
 def is_private_ip(host: str) -> bool:
-    """Check if a hostname resolves to a private/reserved IP address."""
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        # Not an IP literal, would need DNS resolution to check
-        return False
-    
-    if ip.version == 4:
-        return any(ip in network for network in PRIVATE_IPV4_NETWORKS)
-    else:
-        return any(ip in network for network in PRIVATE_IPV6_NETWORKS)
+    """Fail closed for any non-global/reserved IP literal."""
+    try: ip=ipaddress.ip_address(host.split("%",1)[0])
+    except ValueError: return False
+    return not ip.is_global
 
 
 def is_cloud_metadata_host(host: str) -> bool:
@@ -122,14 +115,25 @@ def validate_url(url: str) -> tuple[bool, Optional[str]]:
     except Exception as e:
         return False, f"Invalid URL: {e}"
     
-    # Check scheme
-    if parsed.scheme not in ALLOWED_SCHEMES:
+    if len(url)>2048:
+        return False,"URL exceeds the 2048 character limit"
+    # Check scheme and reject credentials, control characters and ambiguous hosts.
+    if parsed.scheme.lower() not in ALLOWED_SCHEMES:
         return False, f"Unsupported URL scheme: {parsed.scheme}. Only http/https allowed."
-    
-    # Check hostname
+    if parsed.username is not None or parsed.password is not None:
+        return False,"URLs containing embedded credentials are not allowed"
     hostname = parsed.hostname
-    if not hostname:
-        return False, "URL missing hostname"
+    if not hostname or any(ord(ch)<33 for ch in hostname):
+        return False, "URL missing or invalid hostname"
+    hostname=hostname.rstrip(".").lower()
+    if hostname in {"localhost","localhost.localdomain"} or hostname.endswith((".localhost",".local",".internal")):
+        return False,"Local and internal hostnames are blocked"
+    try:
+        port=parsed.port
+    except ValueError:
+        return False,"Invalid URL port"
+    if port is not None and port not in (80,443):
+        return False,"Only standard HTTP and HTTPS ports are allowed"
     
     # Check for cloud metadata endpoints
     if is_cloud_metadata_host(hostname):
@@ -144,6 +148,23 @@ def validate_url(url: str) -> tuple[bool, Optional[str]]:
     # We rely on the browser's same-origin policy and network isolation.
     
     return True, None
+
+
+def sanitize_source_html(html: str) -> str:
+    """Remove active/untrusted markup before extracting fields or returning it."""
+    if not isinstance(html,str) or len(html.encode("utf-8",errors="ignore"))>2*1024*1024:
+        return ""
+    soup=BeautifulSoup(html,"lxml")
+    for tag in soup.find_all(["script","style","iframe","noscript","object","embed","applet"]):
+        tag.decompose()
+    for tag in soup.find_all(True):
+        for attr in list(tag.attrs):
+            value=tag.attrs.get(attr)
+            if attr.lower().startswith("on") or attr.lower() in {"srcdoc","formaction"}:
+                del tag.attrs[attr]
+            elif isinstance(value,str) and value.strip().lower().startswith(("javascript:","vbscript:")):
+                del tag.attrs[attr]
+    return soup.decode()
 
 
 def resolve_hostname_to_ips(hostname: str) -> List[str]:
@@ -171,12 +192,11 @@ def is_destination_safe(url: str) -> tuple[bool, Optional[str]]:
     
     # Resolve hostname to check for private IPs
     ips = resolve_hostname_to_ips(hostname)
+    if not ips:
+        return False,f"Hostname {hostname} could not be safely resolved"
     for ip in ips:
-        if is_private_ip(ip):
-            return False, f"Hostname {hostname} resolves to private IP: {ip}"
-        if is_cloud_metadata_host(ip):
-            return False, f"Hostname {hostname} resolves to cloud metadata endpoint: {ip}"
-    
+        if is_private_ip(ip) or is_cloud_metadata_host(ip):
+            return False, f"Hostname {hostname} resolves to a non-public address"
     return True, None
 
 
@@ -211,13 +231,34 @@ class BrowserAdapter(BaseAdapter):
         self._playwright = await async_playwright().start()
         try:
             self.browser = await self._playwright.chromium.launch(headless=True)
-            self.context = await self.browser.new_context(java_script_enabled=False)
+            self.context = await self.browser.new_context(java_script_enabled=False,accept_downloads=False,service_workers="block")
+            await self.context.route("**/*",self._safe_document_route)
             self.page = await self.context.new_page()
+            self._navigation_redirects=0
             self._initialized = True
         except Exception:
             await self._cleanup()
             raise
             
+    async def _safe_document_route(self,route) -> None:
+        """Allow only public HTTP(S) top-level documents; block all subresources.
+
+        Every redirect is a new document request and is re-resolved before the
+        browser is allowed to continue. This reduces SSRF/DNS-rebinding exposure
+        but is not a substitute for OS/container egress isolation.
+        """
+        request=route.request
+        if request.resource_type!="document" or request.method!="GET":
+            await route.abort(); return
+        if getattr(request,"redirected_from",None) is not None:
+            self._navigation_redirects=getattr(self,"_navigation_redirects",0)+1
+            if self._navigation_redirects>MAX_REDIRECTS:
+                await route.abort(); return
+        safe,_=await asyncio.to_thread(is_destination_safe,request.url)
+        if not safe:
+            await route.abort(); return
+        await route.continue_()
+
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         """Async context manager exit - closes browser resources."""
         await self._cleanup()
@@ -284,6 +325,10 @@ class BrowserAdapter(BaseAdapter):
         Returns:
             BrowserExtractionResult with extracted inquiry or error info
         """
+        if not isinstance(wait_timeout,int) or not 1000<=wait_timeout<=60000:
+            return BrowserExtractionResult(status=ExtractionStatus.ERROR,error_message="Navigation timeout must be between 1000 and 60000 milliseconds")
+        if wait_selector and (len(wait_selector)>256 or "javascript:" in wait_selector.lower()):
+            return BrowserExtractionResult(status=ExtractionStatus.ERROR,error_message="Invalid selector")
         if not self.page:
             try:
                 await self._ensure_browser()
@@ -308,6 +353,7 @@ class BrowserAdapter(BaseAdapter):
             )
         
         redirect_count = 0
+        self._navigation_redirects=0
         current_url = url
         
         try:
@@ -437,6 +483,8 @@ class BrowserAdapter(BaseAdapter):
         Returns:
             BrowserExtractionResult with extracted inquiry or error info
         """
+        if not isinstance(html,str) or len(html.encode("utf-8",errors="ignore"))>2*1024*1024:
+            return BrowserExtractionResult(status=ExtractionStatus.ERROR,error_message="HTML input exceeds the 2 MiB extraction limit")
         if not html or len(html.strip()) < 20:
             return BrowserExtractionResult(
                 status=ExtractionStatus.INSUFFICIENT,
@@ -720,7 +768,8 @@ class BrowserAdapter(BaseAdapter):
         html: str,
         source_metadata: Dict[str, Any],
     ) -> BrowserExtractionResult:
-        """Main extraction pipeline: parse text → build inquiry → classify."""
+        """Main extraction pipeline over plain text and sanitized source markup."""
+        html=sanitize_source_html(html)
         if not text or not text.strip():
             return BrowserExtractionResult(
                 status=ExtractionStatus.INSUFFICIENT,

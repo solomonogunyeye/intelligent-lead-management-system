@@ -4,21 +4,24 @@ LEADLIFT is a Streamlit customer-inquiry manager for small service businesses. I
 
 ## Requirements and setup
 
-- Python 3.10+
+- CPython 3.11.5 or newer (the lockfile includes dependencies requiring this minimum)
 - A working SQLCipher build (`sqlcipher3` Python package)
-- A functioning OS secure keyring backend (Windows Credential Manager, macOS Keychain, or Linux Secret Service); the application must fail closed if key access is unavailable.
+- A functioning OS secure keyring backend; Windows Credential Manager, macOS Keychain and Linux Secret Service are integration candidates, but each platform must pass its release verification matrix before being described as supported. The application fails closed if key access is unavailable.
 
 ```sh
 python -m venv .venv
 . .venv/bin/activate              # Windows: .venv\\Scripts\\activate
 python -m pip install --upgrade pip
 python -m pip install -e . -c requirements-lock.txt
-cp .env.example .env              # review settings; never put secrets in source control
-python run.py init-db
+cp .env.example .env              # review non-secret settings only
+python run.py preflight          # validate runtime, SQLCipher, filesystem and OS keyring
+python run.py create-admin       # prompts securely; stores verifier in OS keyring
+python run.py init-db            # initializes encrypted SQLCipher storage
 python run.py
+# Rotate the administrator password later with: python run.py change-password
 ```
 
-Open http://localhost:8501. Optional adapters require their extras, e.g. `pip install -e '.[browser]'` or `pip install -e '.[gmail]'`. Live URL extraction needs Playwright plus an installed Chromium runtime; local HTML parsing and e-mail extraction do not launch Chromium. Configure integrations only through their documented secure credentials/configuration mechanisms. No communication is automatically sent by template or AI draft functionality. AI processing sends inquiry context to the configured Ollama endpoint; the default is local (`127.0.0.1`). A remote `OLLAMA_HOST` may transmit customer data outside the machine, so configure one only after assessing provider privacy, retention and authorization.
+The launcher binds to loopback (`127.0.0.1`) by default. Open http://localhost:8501. Binding all interfaces requires explicit `LEADLIFT_SERVER_ADDRESS=0.0.0.0` and a separately controlled network boundary; this remains a single-operator application. Optional adapters require their extras, e.g. `pip install -e '.[browser]'` or `pip install -e '.[gmail]'`. Live URL extraction needs Playwright plus an installed Chromium runtime; local HTML parsing and e-mail extraction do not launch Chromium. Configure integrations only through their documented secure credentials/configuration mechanisms. No communication is automatically sent by template or AI draft functionality. AI processing sends inquiry context to the configured Ollama endpoint; the default is local (`127.0.0.1`). A remote `OLLAMA_HOST` may transmit customer data outside the machine, so configure one only after assessing provider privacy, retention and authorization.
 
 ## Current application architecture
 
@@ -35,11 +38,11 @@ Intake flows from channel adapters to validated inquiry models, deduplication an
 
 ## Schema and migration
 
-Schema version 6 adds customer records and inquiry association, notes, templates, saved workspaces, follow-up rules, audit events, ordered pipeline stages and configurable allowed transitions. Existing inquiry data is retained; customer association starts unset and is never inferred or automatically merged. Versioned migrations are transactional. Back up encrypted data before upgrades and validate on a staging copy. Do not copy a live database file as a backup: use the verified SQLCipher online backup workflow.
+Schema version 7 includes customer records and inquiry association, notes, templates, saved workspaces, follow-up rules, ordered pipeline stages, configurable allowed transitions and audit actor identity. Existing inquiry data is retained; customer association starts unset and is never inferred or automatically merged. Versioned migrations are transactional. Back up encrypted data before upgrades and validate on a staging copy. Do not copy a live database file as a backup: use the verified SQLCipher online backup workflow.
 
 ## Security notes
 
-Encrypted storage is dependent on SQLCipher and a supported OS keyring. Do not weaken this requirement or put database keys in `.env`. Exports may contain sensitive customer information; restrict access and storage. Template and note content is untrusted text. `workspace.merge_customers` requires explicit confirmation and records an audit event. This is a locally operated single-workspace application; source inspection does not establish a multi-user authorization model. Do not expose it to an untrusted network without adding and independently testing authentication, authorization, CSRF/session, and deployment controls. No claim of complete security is made.
+Encrypted storage is dependent on SQLCipher and a supported OS keyring. Do not weaken this requirement or put database keys in `.env`. Exports may contain sensitive customer information; restrict access and storage. Template and note content is untrusted text. `workspace.merge_customers` requires explicit confirmation and records an audit event. The local UI requires the single provisioned administrator account; Argon2id password verifiers and the database key are stored in the OS keyring. Session state is server-side, idle/absolute expiry is enforced, and every normal database connection checks the live session again. This is a single-operator workspace, not a multi-user/tenant product: the administrator can access all local records, and it does not provide staff roles or record ownership. Run behind a trusted local interface or an authenticated reverse proxy; do not expose directly to an untrusted network. The security audit still lists target-platform keyring and deployment/browser verification gates.
 
 See `docs/ENGINEERING_STATUS.md` for implemented scope, audit limitations and verification status.
 
@@ -50,7 +53,7 @@ python -m pip install -e '.[dev]'
 python -m pytest -q
 ```
 
-The repository's baseline suite could not be run in the implementation environment because pytest was not installed. Run the commands above in a provisioned environment before deployment. Start with `python run.py init-db` and validate the application against a disposable encrypted database before migrating valuable data.
+The test suite uses a pytest-only `LEADLIFT_TESTING` override and fake keyring; this is not enabled by the launcher and must never be set in production. Run the suite with the declared supported Python version. Provision a real OS keyring and validate against a disposable encrypted database before migrating valuable data.
 
 ## Project structure
 

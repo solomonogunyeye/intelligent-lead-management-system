@@ -46,8 +46,9 @@ TestKeyringBackend = type("Keyring", (_TestSecretService,), {"__module__": "keyr
 
 @pytest.fixture(autouse=True)
 def test_keyring(monkeypatch):
-    # Test-only fake. Production key management still fails closed without an
-    # OS credential store. This keeps test runs isolated and cross-platform.
+    # Test-only identity override and fake backend; neither is shipped or enabled
+    # by production launchers. Production DB access requires a live keyring login.
+    monkeypatch.setenv("LEADLIFT_TESTING", "1")
     backend = TestKeyringBackend()
     monkeypatch.setattr("leadlift.key_management.keyring.get_keyring", lambda: backend)
     yield backend

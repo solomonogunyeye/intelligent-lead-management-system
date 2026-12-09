@@ -1,30 +1,34 @@
-# LEADLIFT visual system and anti-slop review
+# LEADLIFT visual audit
 
 ## Design direction
-A calm, high-trust client-operations workspace: midnight navigation, cool pale canvas, legible ink, restrained cobalt action color, and mint/coral status accents. Dense operational data remains in native tables; large whitespace and oversized hero art are intentionally avoided. CSS is scoped to Streamlit's stable test IDs and BaseWeb controls, with a compact mobile breakpoint.
+A quiet operations workspace with a pale neutral canvas, dark navigation, readable ink and one blue action color. CSS was simplified to remove negative tracking and decorative metric cards; controls are functional Streamlit components. The list below separates source inspection from browser-rendered inspection. No screenshot is presented as evidence in this remediation because a browser binary could not be installed: Playwright attempted Chromium download and the CDN TLS connection was reset.
 
-## 20-rule rendered-screen matrix
-| # | Review rule | Implementation evidence | Rendered-screen evidence |
-|---|---|---|---|
-| 1 | Consistent spacing scale | Streamlit spacing plus compact mobile block padding | Pending browser screenshot |
-| 2 | One restrained brand accent | Cobalt `--brand` | Pending |
-| 3 | Avoid gradients | Flat canvas/nav surfaces | Pending |
-| 4 | Avoid decorative blobs | No decorative background artwork | Pending |
-| 5 | Readable text contrast | Ink/canvas and pale-on-midnight nav tokens | Pending |
-| 6 | Clear heading hierarchy | H1/H2/H3 ink and negative tracking | Pending |
-| 7 | Consistent control radii | 9px controls, 14px panels | Pending |
-| 8 | Restrained elevation | Subtle metric shadow only | Pending |
-| 9 | Align operational content | Native Streamlit columns/tables | Pending |
-|10| Responsive narrow layout | 700px breakpoint | Pending |
-|11| No emoji icon clutter | Single brand mark; page icon only | Pending |
-|12| Avoid redundant cards | Metrics are the sole repeated card motif | Pending |
-|13| Data-first tables | Search, pipeline, customer tables | Pending |
-|14| Actions have clear emphasis | Primary cobalt buttons | Pending |
-|15| Avoid fake chart decoration | Existing real metrics and charts only | Pending |
-|16| Consistent navigation | Dark sidebar and radio hover state | Pending |
-|17| Helpful empty states | Search/import/export empty state messages | Pending |
-|18| Avoid dense unbroken copy | Captions and expanders for secondary details | Pending |
-|19| Avoid hover-only information | All data/labels visible without hover | Pending |
-|20| Visual QA over major pages | Dashboard/search/pipeline/import/customer/settings | Pending browser |
+## Anti-slop matrix
+| # | Criterion | Source check | Browser/rendered evidence | Overall |
+|---|---|---|---|---|
+| 1 | No decorative tags/pills | No new tag/pill system added | Not captured | BLOCKED |
+| 2 | Avoid excessive italics | No custom italic styling added | Not captured | BLOCKED |
+| 3 | No Instrument Serif | No Instrument Serif reference | Not captured | BLOCKED |
+| 4 | No negative letter spacing/kerning | Removed from theme/header | Not captured | BLOCKED |
+| 5 | Avoid over-designed dashboard | Existing dashboard has multiple metrics and two aggregate charts; needs visual review | Not captured | BLOCKED |
+| 6 | Avoid excessive dividers | Removed legacy horizontal rules from primary UI pages | Not captured | BLOCKED |
+| 7 | Avoid excessive colours/shades/opacity | Small token set; sidebar hover adds one shade | Not captured | BLOCKED |
+| 8 | Avoid unnecessary bordered containers | Theme no longer adds panel/card borders; Streamlit native controls remain | Not captured | BLOCKED |
+| 9 | Avoid overly detailed diagrams | No diagrams added | Not captured | BLOCKED |
+|10| Avoid verbose/redundant text | Existing copy not comprehensively edited | Not captured | BLOCKED |
+|11| No code breadcrumbs | No code breadcrumbs added | Not captured | BLOCKED |
+|12| No unnecessary section numbering | No numbered UI sections found | Not captured | BLOCKED |
+|13| No decorative eyebrow labels | No new eyebrow labels | Not captured | BLOCKED |
+|14| No dithering/noisy textures | No texture assets or CSS | Not captured | BLOCKED |
+|15| No ASCII illustrations | None added | Not captured | BLOCKED |
+|16| No squircles | Controls use 5px corner radius | Not captured | BLOCKED |
+|17| Avoid excess monospace | No custom monospace styling added | Not captured | BLOCKED |
+|18| No ALL-CAPS subtitles | No new all-caps subtitles | Not captured | BLOCKED |
+|19| No gradient backgrounds | No gradient CSS | Not captured | BLOCKED |
+|20| Avoid generic AI dashboard patterns, arbitrary charts/icons and dead controls | Metric/chart data exists; no new decorative charts; actual controls need interaction checks | Not captured | BLOCKED |
 
-Status is intentionally pending: styling source is implemented, but no real-browser screenshots have yet been captured in this environment. Do not mark these checks complete without rendered inspection evidence.
+## Screenshot inventory
+- None produced in this environment. A pre-existing `assets/screenshots/screenshot.png` predates this audit, has no reproducible capture metadata and was not treated as evidence.
+
+## Verification needed
+On a supported desktop browser, authenticate with an OS-keyring administrator; capture dashboard, customer profile, inquiries, search, pipeline, follow-ups, templates/drafts, import/export, restore, settings, login, empty/error and responsive narrow layouts. Verify overflow, contrast, typography, actual button workflows and data disclosure. Recapture after changes and replace BLOCKED with PASS/FAIL per criterion. Source inspection and AppTest are not substitutes for the visual review.

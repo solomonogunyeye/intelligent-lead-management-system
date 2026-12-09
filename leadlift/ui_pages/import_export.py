@@ -27,7 +27,7 @@ def render():
             if preview.warnings: st.json(preview.warnings)
         except (UnicodeDecodeError,ValueError):
             st.error("The CSV could not be decoded or validated")
-    st.divider(); st.subheader("Data exports")
+    st.subheader("Data exports")
     with get_db() as conn:
         inquiries=conn.execute("SELECT inquiry_id,source,customer_name,customer_email,customer_phone,original_text,status,received_at FROM inquiries ORDER BY received_at DESC LIMIT 10000").fetchall()
         customers=conn.execute("SELECT customer_id,display_name,email,phone,organization,created_at FROM customers WHERE merged_into IS NULL ORDER BY display_name LIMIT 10000").fetchall()

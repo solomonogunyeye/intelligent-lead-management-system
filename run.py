@@ -1,8 +1,4 @@
-"""LEADLIFT launcher.
-
-Run from the candidate root:
-    python run.py
-"""
+"""LEADLIFT launcher with runtime preflight and secure local defaults."""
 from __future__ import annotations
 
 import os
@@ -12,11 +8,12 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-VENV_PYTHON = ROOT / ".venv" / "Scripts" / "python.exe"
+VENV_PYTHON = ROOT / ".venv" / ("Scripts" if os.name == "nt" else "bin") / ("python.exe" if os.name == "nt" else "python")
 if not VENV_PYTHON.exists():
     VENV_PYTHON = Path(sys.executable)
 
-# Prefer the project's virtual environment when available.
+# Prefer the project environment when one exists, including both POSIX and
+# Windows venv layouts. Runtime validation still occurs before any data access.
 if VENV_PYTHON.exists() and Path(sys.executable).resolve() != VENV_PYTHON.resolve():
     os.execv(str(VENV_PYTHON), [str(VENV_PYTHON), str(Path(__file__).resolve())] + sys.argv[1:])
 
@@ -25,68 +22,137 @@ PORT = 8501
 URL = f"http://localhost:{PORT}"
 
 
+def configured_listen_address() -> str:
+    """Use loopback by default; non-loopback exposure requires explicit opt-in."""
+    address = os.environ.get("LEADLIFT_SERVER_ADDRESS", "127.0.0.1").strip()
+    if address not in {"127.0.0.1", "localhost", "0.0.0.0"}:
+        raise ValueError("LEADLIFT_SERVER_ADDRESS must be 127.0.0.1, localhost, or explicit 0.0.0.0")
+    return address
+
+
 def check_port(port: int) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.settimeout(0.5)
-        return s.connect_ex(("127.0.0.1", port)) == 0
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.5)
+        return sock.connect_ex(("127.0.0.1", port)) == 0
+
+
+def _set_runtime_environment() -> None:
+    existing = os.environ.get("PYTHONPATH", "")
+    paths = [str(ROOT), *(item for item in existing.split(os.pathsep)
+                          if item and Path(item).resolve() != ROOT)]
+    os.environ["PYTHONPATH"] = os.pathsep.join(paths)
+    os.environ.setdefault("DATABASE_PATH", str(DB_PATH))
+    os.environ.setdefault("LOG_DIR", str(ROOT / "leadlift" / "data" / "logs"))
+
+
+def _preflight(require_browser: bool = False) -> bool:
+    try:
+        from leadlift.preflight import run_preflight
+        report = run_preflight(require_browser=require_browser)
+    except Exception as exc:
+        print(f"LEADLIFT preflight blocked ({type(exc).__name__}). Check the supported runtime and installation.")
+        return False
+    print(report.render())
+    return report.ready
 
 
 def main() -> int:
     args = sys.argv[1:]
     if args and args[0] in ("-h", "--help"):
-        print("Usage: python run.py [init-db]\n\nWithout a command, initializes storage and starts the local Streamlit UI.\n'init-db' initializes or migrates encrypted storage and exits.")
-        return 0
-    if args and args != ["init-db"]:
-        print("Usage: python run.py [init-db]")
-        return 2
-    init_only = args == ["init-db"]
-
-    os.environ.setdefault("PYTHONPATH", str(ROOT))
-    os.environ.setdefault("DATABASE_PATH", str(DB_PATH))
-    os.environ.setdefault("LOG_DIR", str(ROOT / "leadlift" / "data" / "logs"))
-
-    if not init_only and check_port(PORT):
-        print(f"LEADLIFT appears to be already running at {URL}")
-        return 0
-
-    if not init_only:
-        try:
-            import streamlit  # noqa: F401
-        except Exception as exc:
-            print(f"Missing dependency: streamlit ({exc})")
-            return 1
-
-    try:
-        subprocess.run(
-            [str(VENV_PYTHON), "-c", "import leadlift.db; leadlift.db.init_db_with_migrations()"],
-            check=True,
-            cwd=str(ROOT),
-            env=os.environ.copy(),
+        print(
+            "Usage: python run.py [preflight [--browser]|init-db|create-admin|change-password]\n\n"
+            "Without a command, runs preflight, initializes encrypted storage, then starts Streamlit.\n"
+            "'preflight' checks readiness without migrating or initializing user data; '--browser' requires Chromium.\n"
+            "'init-db' initializes or migrates encrypted storage and exits.\n"
+            "'create-admin' securely provisions the single administrator in the OS keyring.\n"
+            "'change-password' rotates the administrator credential.\n"
+            "The server defaults to loopback. Set LEADLIFT_SERVER_ADDRESS=0.0.0.0 only for a controlled deployment."
         )
-    except subprocess.CalledProcessError as exc:
-        print(f"Database initialization failed: {exc}")
+        return 0
+
+    allowed = {"preflight", "init-db", "create-admin", "change-password"}
+    if args and (args[0] not in allowed or
+                 (args[0] == "preflight" and (len(args) > 2 or (len(args) == 2 and args[1] != "--browser"))) or
+                 (args[0] != "preflight" and len(args) != 1)):
+        print("Usage: python run.py [preflight [--browser]|init-db|create-admin|change-password]")
+        return 2
+
+    _set_runtime_environment()
+    command = args[0] if args else "run"
+    require_browser = command == "preflight" and len(args) == 2
+    if not _preflight(require_browser=require_browser):
         return 1
 
-    if init_only:
+    if command == "preflight":
+        return 0
+
+    listen_address = None
+    if command == "run":
+        try:
+            listen_address = configured_listen_address()
+        except ValueError as exc:
+            print(f"Startup blocked: {exc}")
+            return 2
+        if listen_address == "0.0.0.0":
+            print("WARNING: LEADLIFT is listening on all interfaces. Use only in a controlled, authenticated deployment.")
+
+    if command == "change-password":
+        import getpass
+        from leadlift.auth import rotate_password
+        current = getpass.getpass("Current administrator password: ")
+        replacement = getpass.getpass("New password (14+ characters): ")
+        confirm = getpass.getpass("Confirm new password: ")
+        if replacement != confirm:
+            print("Passwords do not match")
+            return 2
+        try:
+            rotate_password(current, replacement)
+        except (ValueError, RuntimeError, PermissionError) as exc:
+            print(f"Password rotation failed: {exc}")
+            return 1
+        print("Administrator password rotated; existing sessions are revoked on next request.")
+        return 0
+
+    if command == "create-admin":
+        import getpass
+        from leadlift.auth import create_initial_user
+        username = input("Administrator username: ").strip()
+        password = getpass.getpass("New password (14+ characters): ")
+        confirm = getpass.getpass("Confirm password: ")
+        if password != confirm:
+            print("Passwords do not match")
+            return 2
+        try:
+            create_initial_user(username, password)
+        except (ValueError, RuntimeError) as exc:
+            print(f"Administrator provisioning failed: {exc}")
+            return 1
+        print("Administrator credentials stored in the OS keyring.")
+        return 0
+
+    try:
+        if command == "run" and check_port(PORT):
+            print(f"LEADLIFT appears to be already running at {URL}")
+            return 0
+        from leadlift.db import init_db_with_migrations
+        init_db_with_migrations()
+    except Exception as exc:
+        # Avoid printing exception strings that could expose paths or sensitive
+        # backend details. The preflight report provides actionable categories.
+        print(f"LEADLIFT database startup blocked ({type(exc).__name__}); existing data was not reset.")
+        return 1
+
+    if command == "init-db":
         print("Encrypted database initialized and migrations applied.")
         return 0
 
     cmd = [
-        str(VENV_PYTHON),
-        "-m",
-        "streamlit",
-        "run",
-        str(ROOT / "leadlift" / "ui.py"),
-        "--server.address",
-        "127.0.0.1",
-        "--server.port",
-        str(PORT),
-        "--server.headless",
-        "true",
-        "--server.enableCORS",
-        "true",
-        "--server.enableXsrfProtection",
-        "true",
+        str(VENV_PYTHON), "-m", "streamlit", "run", str(ROOT / "leadlift" / "ui.py"),
+        "--server.address", listen_address or "127.0.0.1",
+        "--server.port", str(PORT),
+        "--server.headless", "true",
+        "--server.enableCORS", "true",
+        "--server.enableXsrfProtection", "true",
     ]
     try:
         subprocess.run(cmd, check=True, cwd=str(ROOT), env=os.environ.copy())
@@ -94,7 +160,7 @@ def main() -> int:
         print("LEADLIFT stopped.")
         return 0
     except Exception as exc:
-        print(f"Startup failed: {exc}")
+        print(f"LEADLIFT UI startup failed ({type(exc).__name__}).")
         return 1
     return 0
 

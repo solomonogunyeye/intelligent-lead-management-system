@@ -14,14 +14,14 @@ from unittest.mock import patch, MagicMock
 
 import pytest
 
-from leadlift.db import reset_db, init_db_with_migrations, get_settings, create_backup, list_backups
-from leadlift.key_management import get_db_key
+from leadlift.db import reset_db, init_db_with_migrations, get_settings, create_backup, list_backups, _connect_backup_db
+from leadlift.key_management import get_backup_key,get_db_key
 import sqlcipher3.dbapi2 as sqlcipher
 
 
 def _open_encrypted_backup(path):
     conn = sqlcipher.connect(str(path))
-    conn.execute('PRAGMA key = "x\'{}\'"'.format(get_db_key()))
+    conn.execute('PRAGMA key = "x\'{}\'"'.format(get_backup_key()))
     conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
     conn.row_factory = sqlcipher.Row
     return conn
@@ -96,6 +96,26 @@ def temp_db():
 
 
 class TestBackup:
+    def test_legacy_database_key_backup_remains_readable_without_modification(self, temp_db):
+        fd, legacy_path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        conn = sqlcipher.connect(legacy_path)
+        conn.execute("PRAGMA key = \"x\'{}\'\"".format(get_db_key()))
+        conn.execute("CREATE TABLE legacy_probe (value TEXT NOT NULL)")
+        conn.execute("INSERT INTO legacy_probe VALUES ('synthetic')")
+        conn.commit()
+        conn.close()
+        before = Path(legacy_path).read_bytes()
+        try:
+            conn = _connect_backup_db(legacy_path)
+            try:
+                assert conn.execute("SELECT value FROM legacy_probe").fetchone()[0] == "synthetic"
+            finally:
+                conn.close()
+            assert Path(legacy_path).read_bytes() == before
+        finally:
+            Path(legacy_path).unlink(missing_ok=True)
+
     def test_successful_backup(self, temp_db):
         result = create_backup()
         assert result["success"] is True
@@ -142,7 +162,7 @@ class TestBackup:
         conn = _open_encrypted_backup(result["path"])
         conn.row_factory = sqlcipher.Row
         v = conn.execute("SELECT version FROM schema_version WHERE id=1").fetchone()
-        assert v[0] == 6
+        assert v[0] == 7
         conn.close()
 
     def test_backup_empty_database(self, temp_db):

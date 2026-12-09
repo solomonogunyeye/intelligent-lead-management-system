@@ -10,7 +10,7 @@ def test_encrypted_backup_preview_and_confirmed_restore(isolated_database):
         conn.commit()
     backup=create_backup(); assert backup["success"]
     preview=inspect_backup(backup["path"])
-    assert preview["integrity"]=="ok" and preview["schema_version"]==6
+    assert preview["integrity"]=="ok" and preview["schema_version"]==7
     with get_db() as conn:
         conn.execute("INSERT INTO inquiries(inquiry_id,source,original_text,received_at,first_observed_at) VALUES(?,?,?,?,?)",
                      ("after-backup","manual","remove on restore","2026-01-02","2026-01-02"))

@@ -85,7 +85,6 @@ def render():
                             st.error(str(exc))
                 for item in profile["notes"]:
                     st.text(f"{item['created_at']} · {item['note']}")
-    st.divider()
     st.subheader("Communication templates")
     with st.form("template_form", clear_on_submit=True):
         t_name = st.text_input("Template name")

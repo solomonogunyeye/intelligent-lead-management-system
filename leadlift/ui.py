@@ -2,6 +2,17 @@
 
 from __future__ import annotations
 
+# Streamlit executes this file as a script and places its directory (the
+# `leadlift/` package directory) on sys.path. An older editable installation
+# can then shadow this checkout and omit newly added submodules such as theme.
+# Always resolve package imports from this exact source/install location.
+import os
+import sys
+from pathlib import Path
+_APP_ROOT=str(Path(__file__).resolve().parent.parent)
+if not sys.path or sys.path[0] != _APP_ROOT:
+    sys.path.insert(0,_APP_ROOT)
+
 import json
 import streamlit as st
 
@@ -48,41 +59,11 @@ def _sanitize_csv_value(value: object) -> str:
     return ("'" + text) if dangerous else text
 
 
-def _apply_visual_foundation():
-    st.markdown("""
-    <style>
-    :root {
-        --primary: #174c3c;
-        --accent: #c5683e;
-        --success: #26734d;
-        --warning: #9a6413;
-        --danger: #a63838;
-        --text: #202925;
-        --text-muted: #64716b;
-        --bg: #f3f5f2;
-        --border: #d9dfdb;
-        --surface: #ffffff;
-    }
-    html, body, [class*="css"] { color: var(--text); }
-    h1 { color: var(--text); font-weight: 650; font-size: 1.8rem; }
-    h2 { color: var(--text); font-weight: 620; font-size: 1.3rem; }
-    h3 { color: var(--text); font-weight: 600; font-size: 1.02rem; }
-    .block-container { padding: 1.4rem 2.2rem 3rem; max-width: 1320px; }
-    .stButton button, .stDownloadButton button { border-radius: 5px; font-weight: 550; min-height: 2.5rem; }
-    [data-testid="stMetric"] { background: var(--surface); border: 0; border-radius: 5px; padding: .85rem 1rem; }
-    [data-testid="stMetricLabel"] { color: var(--text-muted); }
-    section[data-testid="stSidebar"] { background: var(--bg); border-right: 1px solid var(--border); }
-    @media (max-width: 700px) { .block-container { padding: 1rem .8rem 2rem; } }
-    </style>
-    """, unsafe_allow_html=True)
-
-
 def render_header():
-    st.set_page_config(page_title="LEADLIFT · Client workspace", page_icon="📈", layout="wide")
+    st.set_page_config(page_title="LEADLIFT · Client workspace", page_icon="L", layout="wide")
     from leadlift.theme import apply_theme
     apply_theme()
-    st.markdown("<div style='display:flex;align-items:center;gap:.8rem;margin:.2rem 0 1.1rem'><div style='background:#174fc6;color:white;padding:.65rem;border-radius:12px;font-size:1.25rem;font-weight:800'>L</div><div><div style='font-size:1.65rem;font-weight:780;letter-spacing:-.04em;color:#17233b'>LEADLIFT</div><div style='font-size:.86rem;color:#62718a'>Client workspace · AI-assisted lead operations</div></div></div>",unsafe_allow_html=True)
-    st.markdown("---")
+    st.markdown("<div style='display:flex;align-items:center;gap:.8rem;margin:.2rem 0 1.1rem'><div style='background:#174fc6;color:white;padding:.65rem;border-radius:12px;font-size:1.25rem;font-weight:800'>L</div><div><div style='font-size:1.65rem;font-weight:780;letter-spacing:normal;color:#17233b'>LEADLIFT</div><div style='font-size:.86rem;color:#62718a'>Client workspace · AI-assisted lead operations</div></div></div>",unsafe_allow_html=True)
 
 
 def render_dashboard():
@@ -197,7 +178,6 @@ def render_inquiries():
         "ai_state": i.ai_state.value,
     } for i in inquiries], width="stretch")
 
-    st.markdown("---")
 
     # Export controls
     st.subheader("Export")
@@ -233,7 +213,6 @@ def render_inquiries():
             } for i in inquiries]
             st.download_button("Download JSON", json.dumps(data, indent=2, default=str), "inquiries.json", "application/json")
 
-    st.markdown("---")
     st.subheader("Inquiry Details")
 
     # Select inquiry for detailed view
@@ -291,13 +270,7 @@ def render_inquiry_detail(inquiry, repository):
     with col2:
         st.write("**AI Processing**")
         ai_state = inquiry.ai_state.value
-        state_colors = {
-            "pending": "🟡",
-            "processed": "🟢",
-            "failed": "🔴",
-            "skipped": "⚪",
-        }
-        st.write(f"**State:** {state_colors.get(ai_state, '⚪')} {ai_state.title()}")
+        st.write(f"**State:** {ai_state.title()}")
 
         if inquiry.classification:
             st.text(f"Classification: {inquiry.classification} ({inquiry.classification_source})")
@@ -311,11 +284,10 @@ def render_inquiry_detail(inquiry, repository):
             st.text("Recommended Action: " + str(inquiry.recommended_next_action))
 
         # AI Processing controls
-        st.markdown("---")
-        processor = AIProcessor()
+            processor = AIProcessor()
 
         if ai_state == "pending" or ai_state == "failed":
-            if st.button("🔄 Process with AI", type="primary", width='stretch'):
+            if st.button("Process with AI", type="primary", width='stretch'):
                 with st.spinner("Processing inquiry with AI..."):
                     try:
                         result = processor.process_inquiry(inquiry.inquiry_id)
@@ -324,8 +296,8 @@ def render_inquiry_detail(inquiry, repository):
                     except Exception as e:
                         st.error(f"Processing failed: {e}")
         elif ai_state == "processed":
-            st.write("✅ Already processed")
-            if st.button("🔁 Re-process", use_container_width=True):
+            st.write("Already processed")
+            if st.button("Re-process", use_container_width=True):
                 with st.spinner("Re-processing..."):
                     try:
                         result = processor.retry_failed(inquiry.inquiry_id)
@@ -337,23 +309,22 @@ def render_inquiry_detail(inquiry, repository):
         # Show response drafts
         drafts = repository.get_drafts_for_inquiry(inquiry.inquiry_id)
         if drafts:
-            st.markdown("---")
             st.write("**Response Drafts**")
             for draft in drafts:
                 with st.expander(f"Draft {draft.draft_id[:8]}... ({draft.status}) - {draft.created_at[:16]}"):
                     st.text_area("Draft", draft.draft_text, height=200, key=f"draft_{draft.draft_id}", disabled=True)
                     col_a, col_b = st.columns(2)
                     with col_a:
-                        if draft.status == "draft" and st.button("✏️ Edit", key=f"edit_{draft.draft_id}"):
+                        if draft.status == "draft" and st.button("Edit", key=f"edit_{draft.draft_id}"):
                             st.session_state[f"editing_{draft.draft_id}"] = True
                     with col_b:
-                        if st.button("🗑️ Delete", key=f"delete_{draft.draft_id}"):
+                        if st.button("Delete", key=f"delete_{draft.draft_id}"):
                             repository.delete_draft(draft.draft_id)
                             st.rerun()
 
                     if st.session_state.get(f"editing_{draft.draft_id}", False):
                         edited = st.text_area("Edit draft", draft.draft_text, height=200, key=f"edit_text_{draft.draft_id}")
-                        if st.button("💾 Save", key=f"save_{draft.draft_id}"):
+                        if st.button("Save", key=f"save_{draft.draft_id}"):
                             try:
                                 if repository.update_draft_text(draft.draft_id, edited):
                                     st.success("Draft saved successfully!")
@@ -391,18 +362,15 @@ def render_inquiry_detail(inquiry, repository):
                 st.error("Draft could not be saved")
 
     # Original message
-    st.markdown("---")
     st.write("**Original Message**")
     st.text_area("Original text", inquiry.original_text, height=150, disabled=True)
 
     # Processing history
     history = repository.get_processing_history(inquiry.inquiry_id)
     if history:
-        st.markdown("---")
         st.write("**Processing History**")
         for entry in history:
-            status_icon = {"success": "✅", "failed": "❌", "started": "🔄", "timeout": "⏱️"}.get(entry.state, "❓")
-            with st.expander(f"{status_icon} {entry.step} - {entry.provider} - {entry.processed_at[:19]}"):
+            with st.expander(f"{entry.step} - {entry.provider} - {entry.processed_at[:19]}"):
                 st.write(f"**State:** {entry.state}")
                 if entry.error_message:
                     st.error(entry.error_message)
@@ -472,11 +440,10 @@ def render_process():
     model_info = processor.get_model_info()
 
     if ai_available:
-        st.success(f"🟢 AI Available - Model: {model_info.get('name', 'Unknown')}")
+        st.success(f"AI Available - Model: {model_info.get('name', 'Unknown')}")
     else:
-        st.error("🔴 AI Unavailable - Check Ollama connection")
+        st.error("AI Unavailable - Check Ollama connection")
 
-    st.markdown("---")
 
     # Get unprocessed inquiries
     all_inquiries = repository.get_all()
@@ -505,7 +472,6 @@ def render_process():
                             st.rerun()
                         except Exception as e:
                             st.error(f"Failed: {e}")
-            st.divider()
 
 
 def render_browser_intake():
@@ -540,7 +506,7 @@ def render_browser_intake():
         result = st.session_state["browser_extraction_result"]
         
         if result.status == ExtractionStatus.SUCCESS:
-            st.success("✅ Extraction successful")
+            st.success("Extraction successful")
             inquiry = result.inquiry
             
             # Display extracted fields
@@ -567,25 +533,24 @@ def render_browser_intake():
             
             # Missing information
             if inquiry.missing_information:
-                st.subheader("⚠️ Missing Information")
+                st.subheader("Missing Information")
                 for mi in inquiry.missing_information:
                     st.text(f"{mi.description} ({mi.importance})")
             
             # Duplicate check
             if result.duplicate_check:
-                st.warning(f"⚠️ Potential duplicates found: {len(result.duplicate_check)} existing inquiry(ies)")
+                st.warning(f"Potential duplicates found: {len(result.duplicate_check)} existing inquiry(ies)")
                 for dup in result.duplicate_check:
                     st.text(f"{dup.inquiry_id}: {dup.customer_name or 'Unknown'} ({dup.customer_email or 'No email'})")
             
             # Original text preview
-            with st.expander("📄 Original Extracted Text"):
+            with st.expander("Original Extracted Text"):
                 st.text(inquiry.original_text[:2000] + ("..." if len(inquiry.original_text) > 2000 else ""))
             
             # Confirmation buttons
-            st.markdown("---")
             col1, col2 = st.columns(2)
             with col1:
-                if st.button("✅ Confirm & Save Inquiry", type="primary", use_container_width=True):
+                if st.button("Confirm & Save Inquiry", type="primary", use_container_width=True):
                     with st.spinner("Saving inquiry..."):
                         try:
                             saved = asyncio.run(save_confirmed_inquiry(inquiry))
@@ -596,12 +561,12 @@ def render_browser_intake():
                         except Exception as e:
                             st.error(f"Failed to save: {e}")
             with col2:
-                if st.button("❌ Cancel", use_container_width=True):
+                if st.button("Cancel", use_container_width=True):
                     del st.session_state["browser_extraction_result"]
                     st.rerun()
                     
         elif result.status == ExtractionStatus.NO_INQUIRY:
-            st.warning("📭 This page does not appear to contain a service inquiry")
+            st.warning("This page does not appear to contain a service inquiry")
             if result.warnings:
                 for w in result.warnings:
                     st.text(str(w.get("message", "")))
@@ -610,7 +575,7 @@ def render_browser_intake():
                 st.rerun()
                 
         elif result.status == ExtractionStatus.INSUFFICIENT:
-            st.warning("📝 Insufficient content to extract an inquiry")
+            st.warning("Insufficient content to extract an inquiry")
             if result.error_message:
                 st.error(result.error_message)
             if st.button("Try another page"):
@@ -618,14 +583,13 @@ def render_browser_intake():
                 st.rerun()
                 
         else:
-            st.error(f"❌ Extraction failed: {result.error_message}")
+            st.error(f"Extraction failed: {result.error_message}")
             if st.button("Try again"):
                 del st.session_state["browser_extraction_result"]
                 st.rerun()
 
     # Sample fixtures section
-    st.markdown("---")
-    st.subheader("🧪 Test Fixtures")
+    st.subheader("Test Fixtures")
     st.markdown("Test the browser adapter with sample HTML fixtures:")
     
     fixture_cols = st.columns(4)
@@ -915,7 +879,6 @@ def render_backup():
             else:
                 st.error("Backup failed: " + result["error"])
 
-    st.markdown("---")
     st.subheader("Available Backups")
     from leadlift.db import list_backups
     backups = list_backups()
@@ -925,7 +888,6 @@ def render_backup():
     else:
         st.info("No backups found.")
 
-    st.markdown("---")
     st.subheader("Database Health")
     if st.button("Check Database Health"):
         from leadlift.db import check_database_health
@@ -942,7 +904,6 @@ def render_backup():
         if health["error"]:
             st.error("Error: " + health["error"])
 
-    st.markdown("---")
     st.subheader("Backup Security")
     st.markdown("Backups use SQLite's online backup API for safe concurrent access.")
 
@@ -965,7 +926,6 @@ def render_settings():
             else:
                 st.error("Backup failed: " + result["error"])
 
-    st.markdown("---")
     st.subheader("Available Backups")
     backups = list_backups()
     if backups:
@@ -995,7 +955,6 @@ def render_settings():
     else:
         st.info("No backups found.")
 
-    st.markdown("---")
     st.subheader("Database Health")
     if st.button("Check Database Health"):
         health = check_database_health()
@@ -1011,9 +970,14 @@ def render_settings():
         if health["error"]:
             st.error("Error: " + health["error"])
 
-    st.markdown("---")
     st.subheader("Backup Security")
     st.markdown("Backups use SQLite's online backup API for safe concurrent access.")
+
+
+@st.cache_resource(show_spinner=False)
+def _startup_preflight_report():
+    from leadlift.preflight import run_preflight
+    return run_preflight()
 
 
 def main():
@@ -1028,9 +992,38 @@ def main():
     )
     get_settings()
     render_header()
+    # AppTest's override is permitted only while pytest is actually running;
+    # direct production Streamlit launches cannot skip this readiness gate.
+    test_process = bool(os.environ.get("PYTEST_CURRENT_TEST"))
+    if not test_process:
+        try:
+            report = _startup_preflight_report()
+        except Exception as exc:
+            st.error(f"LEADLIFT preflight: BLOCKED — readiness checks could not run ({type(exc).__name__}).")
+            st.stop()
+        if not report.ready:
+            st.error(report.render())
+            st.stop()
+    from leadlift import auth
+    if not auth.is_authenticated():
+        st.subheader("Sign in")
+        st.caption("Local single-operator workspace. Credentials are verified from the operating-system keyring.")
+        with st.form("leadlift_login_form"):
+            username=st.text_input("Username",max_chars=128)
+            password=st.text_input("Password",type="password",max_chars=1024)
+            submitted=st.form_submit_button("Sign in",type="primary")
+        if submitted:
+            if auth.login(username,password):
+                st.rerun()
+            st.error("Sign-in failed. Check the credentials and OS keyring availability.")
+        st.info("First-time setup: run `python run.py create-admin` locally to provision the administrator in the OS keyring.")
+        return
 
     from leadlift.ui_state import init_session_state
     init_session_state()
+    if st.sidebar.button("Sign out",key="leadlift_signout"):
+        auth.logout()
+        st.rerun()
 
     nav = st.sidebar.radio("Workspace", ["Dashboard", "Inquiries", "Customers", "Pipeline", "Search", "Follow-ups", "Import & export", "Intake", "Intelligence", "Reports", "Settings"])
 

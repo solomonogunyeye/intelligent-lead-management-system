@@ -22,3 +22,4 @@ def test_configure_stages_and_disable_transition(isolated_database):
         configure_pipeline(order[:-1],set(order),enabled)
     with get_db() as conn:
         assert conn.execute("SELECT COUNT(*) FROM audit_events WHERE action='pipeline_configure'").fetchone()[0]==1
+        assert conn.execute("SELECT actor_id FROM audit_events WHERE action='pipeline_configure'").fetchone()[0]=="test-admin"
