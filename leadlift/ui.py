@@ -78,9 +78,10 @@ def _apply_visual_foundation():
 
 
 def render_header():
-    st.set_page_config(page_title="LEADLIFT", page_icon="", layout="wide")
-    st.title("LEADLIFT")
-    st.markdown("AI-assisted lead management and follow-up automation for small service businesses")
+    st.set_page_config(page_title="LEADLIFT · Client workspace", page_icon="📈", layout="wide")
+    from leadlift.theme import apply_theme
+    apply_theme()
+    st.markdown("<div style='display:flex;align-items:center;gap:.8rem;margin:.2rem 0 1.1rem'><div style='background:#174fc6;color:white;padding:.65rem;border-radius:12px;font-size:1.25rem;font-weight:800'>L</div><div><div style='font-size:1.65rem;font-weight:780;letter-spacing:-.04em;color:#17233b'>LEADLIFT</div><div style='font-size:.86rem;color:#62718a'>Client workspace · AI-assisted lead operations</div></div></div>",unsafe_allow_html=True)
     st.markdown("---")
 
 
@@ -428,20 +429,34 @@ def render_import():
 
         from leadlift.adapters.csv import CSVAdapter
         adapter = CSVAdapter()
-        result = adapter.process(csv_content)
+        preview = adapter.process(csv_content, preview=True)
 
-        st.subheader("Summary")
-        st.write(f"Accepted: {result.accepted}")
-        st.write(f"Rejected: {result.rejected}")
-        st.write(f"Duplicates: {result.duplicates}")
+        st.subheader("Import preview")
+        st.text(f"Ready: {preview.accepted} · Rejected: {preview.rejected} · Duplicates: {preview.duplicates}")
+        if preview.preview:
+            st.dataframe([{ "Customer": i.customer_name or "Unknown", "Email": i.customer_email or "",
+                "Source": i.source.value, "Received": i.received_at, "Inquiry": i.original_text[:200] }
+                for i in preview.preview[:100]], hide_index=True, use_container_width=True)
+            if len(preview.preview) > 100:
+                st.caption("Showing the first 100 accepted rows; the import will include all validated rows.")
+            st.warning("Review the preview before committing these records.")
+            if st.button("Import accepted inquiries", type="primary"):
+                try:
+                    result = adapter.process(csv_content, preview=False)
+                    st.success(f"Import finished · Added {result.accepted} · Rejected {result.rejected} · Duplicates {result.duplicates}")
+                    if result.errors:
+                        st.json(result.errors)
+                except Exception:
+                    st.error("Import could not be completed. Review the validation report and database health before retrying.")
+        elif preview.errors:
+            st.info("No valid records are ready to import")
 
-        if result.errors:
-            st.subheader("Errors")
-            st.json(result.errors)
-
-        if result.warnings:
+        if preview.errors:
+            st.subheader("Validation errors")
+            st.json(preview.errors)
+        if preview.warnings:
             st.subheader("Warnings")
-            st.json(result.warnings)
+            st.json(preview.warnings)
 
 
 def render_process():
@@ -734,6 +749,13 @@ def render_followups():
     st.header("Follow-ups")
     repository = get_repository()
     tasks = repository.get_all_tasks()
+    if tasks:
+        import csv,io
+        output=io.StringIO(); writer=csv.writer(output)
+        writer.writerow(["task_id","inquiry_id","description","due_at","assigned_to","completed"])
+        for task in tasks:
+            writer.writerow([_sanitize_csv_value(task.task_id),_sanitize_csv_value(task.inquiry_id),_sanitize_csv_value(task.description),task.due_at,_sanitize_csv_value(task.assigned_to or ""),task.completed])
+        st.download_button("Export follow-up tasks",output.getvalue(),"followups.csv","text/csv")
     from leadlift.workflows import configure_followup_rule, followup_recommendations, create_recommended_followups
     with st.expander("Follow-up rules", expanded=False):
         with st.form("followup_rule"):
@@ -949,6 +971,27 @@ def render_settings():
     if backups:
         for b in backups:
             st.text("  - " + b["filename"] + " (" + str(b["size_bytes"]) + " bytes)")
+        with st.expander("Restore from a verified backup"):
+            from leadlift.restore import inspect_backup, restore_backup
+            selected_backup = st.selectbox("Backup file", backups, format_func=lambda item: item["filename"], key="restore_backup_choice")
+            if st.button("Inspect backup", key="inspect_restore_backup"):
+                try:
+                    st.session_state["restore_backup_preview"] = inspect_backup(selected_backup["path"])
+                except (ValueError, RuntimeError):
+                    st.session_state["restore_backup_preview"] = None
+                    st.error("Backup verification failed; it cannot be restored")
+            preview = st.session_state.get("restore_backup_preview")
+            if preview and preview.get("filename") == selected_backup["filename"]:
+                st.json(preview)
+                st.warning("Restore replaces the active database. Stop other LEADLIFT processes first; the current encrypted database is retained as a rollback copy.")
+                confirmation = st.text_input("Type RESTORE to confirm", key="restore_database_confirmation")
+                if st.button("Restore selected backup", type="primary", key="restore_database_button", disabled=confirmation != "RESTORE"):
+                    try:
+                        result = restore_backup(selected_backup["path"], confirmed=True)
+                        st.success("Restore verified. Restart LEADLIFT before continuing.")
+                        st.text("Rollback copy: " + str(result["rollback_copy"]))
+                    except Exception:
+                        st.error("Restore failed safely. Review database health before retrying.")
     else:
         st.info("No backups found.")
 
@@ -989,12 +1032,21 @@ def main():
     from leadlift.ui_state import init_session_state
     init_session_state()
 
-    nav = st.sidebar.radio("Workspace", ["Dashboard", "Inquiries", "Customers", "Follow-ups", "Intake", "Intelligence", "Reports", "Settings"])
+    nav = st.sidebar.radio("Workspace", ["Dashboard", "Inquiries", "Customers", "Pipeline", "Search", "Follow-ups", "Import & export", "Intake", "Intelligence", "Reports", "Settings"])
 
     if nav == "Dashboard":
         render_dashboard()
     elif nav == "Customers":
         from leadlift.ui_pages.customers import render
+        render()
+    elif nav == "Search":
+        from leadlift.ui_pages.search import render
+        render()
+    elif nav == "Pipeline":
+        from leadlift.ui_pages.pipeline import render
+        render()
+    elif nav == "Import & export":
+        from leadlift.ui_pages.import_export import render
         render()
     elif nav == "Inquiries":
         render_inquiries()

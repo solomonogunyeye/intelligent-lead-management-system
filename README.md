@@ -35,7 +35,7 @@ Intake flows from channel adapters to validated inquiry models, deduplication an
 
 ## Schema and migration
 
-Schema version 5 adds customer records, inquiry-to-customer association, notes, templates, saved-view storage, follow-up-rule configuration and audit events. Existing inquiry data is retained; the association starts unset and must not be inferred or merged automatically. Database migration code is in `leadlift/db.py`. Back up the encrypted database using the existing recovery procedures before upgrades. Do not copy the live database file as a backup: SQLCipher/WAL consistency and key lifecycle must be considered. The new schema tables are a foundation; not all requested administration and lifecycle screens are implemented in this release.
+Schema version 6 adds customer records and inquiry association, notes, templates, saved workspaces, follow-up rules, audit events, ordered pipeline stages and configurable allowed transitions. Existing inquiry data is retained; customer association starts unset and is never inferred or automatically merged. Versioned migrations are transactional. Back up encrypted data before upgrades and validate on a staging copy. Do not copy a live database file as a backup: use the verified SQLCipher online backup workflow.
 
 ## Security notes
 

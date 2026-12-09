@@ -10,6 +10,12 @@ def test_customer_workspace_renders(isolated_database):
     app.run(timeout=15)
     assert not app.exception
     assert any("Customers" in (header.value or "") for header in app.header)
+    app.radio[0].set_value("Search")
+    app.run(timeout=15)
+    assert not app.exception
+    app.radio[0].set_value("Pipeline")
+    app.run(timeout=15)
+    assert not app.exception
     app.radio[0].set_value("Intake")
     app.run(timeout=15)
     channel_selector = next(box for box in app.selectbox if box.label == "Intake channel")

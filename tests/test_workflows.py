@@ -26,6 +26,6 @@ def test_pipeline_uses_status_graph_and_required_contact(isolated_database):
         conn.execute("INSERT INTO inquiries(inquiry_id,source,original_text,received_at,first_observed_at,status) VALUES(?,?,?,?,?,?)",
                      ("pipeline-inq", "manual", "A message", "2026-01-01", "2026-01-01", InquiryStatus.NEW.value))
         conn.commit()
-    with pytest.raises(ValueError, match="Invalid transition"):
+    with pytest.raises(ValueError, match="not in the allowed workflow"):
         transition_inquiry("pipeline-inq", InquiryStatus.WON.value)
     transition_inquiry("pipeline-inq", InquiryStatus.REVIEWED.value)

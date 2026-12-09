@@ -142,7 +142,7 @@ class TestBackup:
         conn = _open_encrypted_backup(result["path"])
         conn.row_factory = sqlcipher.Row
         v = conn.execute("SELECT version FROM schema_version WHERE id=1").fetchone()
-        assert v[0] == 5
+        assert v[0] == 6
         conn.close()
 
     def test_backup_empty_database(self, temp_db):
@@ -265,7 +265,7 @@ class TestBackup:
         # Verify integrity check exists in implementation (source inspection)
         import inspect
         from leadlift.db import create_backup
-        src = inspect.getsource(create_backup)
+        src = inspect.getsource(__import__("leadlift.db", fromlist=["_create_backup_locked"])._create_backup_locked)
         assert 'PRAGMA integrity_check' in src
         assert 'integrity_ok' in src
         # Verify normal backup passes
@@ -426,7 +426,7 @@ class TestBackup:
         original_create = db_module.create_backup
 
         # We can't easily mock the PRAGMA, so verify the code path exists
-        src = __import__('inspect').getsource(db_module.create_backup)
+        src = __import__('inspect').getsource(db_module._create_backup_locked)
         assert 'integrity_ok = integrity_result[0] == "ok"' in src
         assert 'if not integrity_ok or not fk_ok:' in src
         assert 'return {"success": False' in src

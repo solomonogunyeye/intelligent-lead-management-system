@@ -22,6 +22,24 @@ def render():
                     st.success("Customer created")
                 except ValueError as exc:
                     st.error(str(exc))
+        with st.expander("Import customer CSV"):
+            uploaded=st.file_uploader("Customer CSV (display_name, email, phone, organization)",type=["csv"],max_upload_size=6,key="customer_csv_upload")
+            if uploaded:
+                raw=uploaded.getvalue()
+                try:
+                    text=raw.decode("utf-8-sig",errors="strict")
+                    preview_import=workspace.import_customers_csv(text,commit=False)
+                    st.text(f"Ready: {preview_import['accepted']} · Existing duplicates: {preview_import['duplicates']} · Invalid rows: {len(preview_import['errors'])}")
+                    if preview_import["preview"]:
+                        st.dataframe(preview_import["preview"][:100],hide_index=True,use_container_width=True)
+                    if preview_import["errors"]: st.json(preview_import["errors"])
+                    st.caption("Records with an existing email are skipped for manual review; the importer never merges customers.")
+                    if preview_import["accepted"] and st.button("Import validated customers",key="customer_csv_commit"):
+                        committed=workspace.import_customers_csv(text,commit=True)
+                        st.success(f"Imported {committed['accepted']} · Skipped duplicates {committed['duplicates']}")
+                        st.rerun()
+                except (UnicodeDecodeError,ValueError):
+                    st.error("CSV is invalid or exceeds the documented limits")
         query = st.text_input("Find a customer")
         matches = workspace.find_possible_duplicates(query) if query else []
         if query:
@@ -83,6 +101,20 @@ def render():
         templates = conn.execute("SELECT name,category,body,updated_at FROM communication_templates ORDER BY name LIMIT 100").fetchall()
     if templates:
         st.dataframe([dict(t) for t in templates], hide_index=True, use_container_width=True)
+
+    st.subheader("Customer export")
+    with get_db() as conn:
+        export_rows=conn.execute("SELECT customer_id,display_name,email,phone,organization,created_at FROM customers WHERE merged_into IS NULL ORDER BY display_name LIMIT 10000").fetchall()
+    if export_rows:
+        import csv,io
+        from leadlift.ui import _sanitize_csv_value
+        output=io.StringIO(); writer=csv.writer(output)
+        writer.writerow(["customer_id","display_name","email","phone","organization","created_at"])
+        for row in export_rows: writer.writerow([_sanitize_csv_value(row[k]) for k in ("customer_id","display_name","email","phone","organization","created_at")])
+        st.download_button("Download customer CSV",output.getvalue(),"customers.csv","text/csv")
+        st.caption("Exports include customer contact data; store the downloaded file securely.")
+    else:
+        st.info("No customers to export")
 
     with st.expander("Merge duplicate customer records", expanded=False):
         if len(records) < 2:

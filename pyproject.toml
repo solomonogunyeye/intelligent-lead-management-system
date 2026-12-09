@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "leadlift"
 version = "0.1.0"
 description = "AI-assisted lead management and follow-up automation for small service businesses"
-requires-python = ">=3.10"
+requires-python = ">=3.11.5"
 
 dependencies = [
     "streamlit",

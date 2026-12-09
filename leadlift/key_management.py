@@ -20,12 +20,23 @@ def _backend_name(backend: Any) -> str:
 
 
 def is_secure_backend(backend: Any) -> bool:
+    """Allow only explicit OS keyring backends, never generic plugin type names."""
     if backend is None:
         return False
-    name = _backend_name(backend)
+    cls=type(backend)
+    name=cls.__name__
+    module=cls.__module__
     if any(marker in name for marker in _INSECURE_BACKEND_MARKERS):
         return False
-    return any(marker in name for marker in _SECURE_BACKEND_MARKERS)
+    trusted={
+        ("keyring.backends.Windows","WinVaultKeyring"),
+        ("keyring.backends.macOS","Keyring"),
+        ("keyring.backends.SecretService","Keyring"),
+        ("keyring.backends.libsecret","Keyring"),
+        ("keyring.backends.kwallet","DBusKeyring"),
+        ("keyring.backends.kwallet","DBusKeyringKWallet4"),
+    }
+    return (module,name) in trusted
 
 
 def get_secure_backend():
@@ -56,4 +67,9 @@ def get_db_key() -> str:
             raise RuntimeError("Database encryption key could not be stored") from exc
     if not isinstance(key, str) or len(key) != 64:
         raise RuntimeError("Database encryption key is unavailable")
+    try:
+        if len(bytes.fromhex(key)) != 32:
+            raise ValueError("Invalid key length")
+    except ValueError as exc:
+        raise RuntimeError("Database encryption key is unavailable") from exc
     return key

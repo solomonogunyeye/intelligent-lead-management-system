@@ -44,7 +44,7 @@ MFA, password-reset, account enumeration, browser CSRF/CSP/cookie/header hardeni
 
 ## Migration
 
-`SCHEMA_VERSION` is incremented from 4 to 5. Migration creates customer, notes, template, saved-view, follow-up-rule and audit tables, then adds nullable `inquiries.customer_id`. No old record is merged or assigned. Migrations now use `BEGIN IMMEDIATE` with rollback on failure (no `executescript` implicit commit); a v5 failure-injection test verifies rollback. Existing v1–v4 upgrade tests and SQLCipher-backed tests pass. Still validate against a separately retained populated v4 database in staging before production.
+`SCHEMA_VERSION` is now 6. v5 introduced customer, note, template, saved-view, follow-up-rule and audit tables plus nullable `inquiries.customer_id`; v6 adds pipeline stage ordering and transition configuration, seeded to the existing status graph. No old inquiry is merged or linked automatically. Migrations use `BEGIN IMMEDIATE` with rollback on failure; the failure-injection test and v1–v5 upgrade tests verify migration behavior. Still validate against a separately retained populated v5 encrypted database in staging before production.
 
 ## UI, accessibility and visual verification
 

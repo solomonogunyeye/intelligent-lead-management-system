@@ -76,7 +76,7 @@ requests==2.34.2
 requests-oauthlib==2.0.0
 rpds-py==2026.9.1
 SecretStorage==3.5.0
-soupsieve==2.10
+soupsieve==3.0.2
 sqlcipher3==0.6.5
 starlette==1.10.0
 streamlit==1.68.0
@@ -89,3 +89,5 @@ uvicorn==0.56.0
 watchdog==7.1.1
 websockets==17.4
 zipp==4.1.2
+
+soupsieve==3.0.2

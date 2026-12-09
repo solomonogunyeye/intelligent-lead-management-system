@@ -140,3 +140,54 @@ def save_view(name: str, filters: dict[str, Any]) -> str:
         conn.execute("INSERT INTO saved_views(view_id,name,filters_json) VALUES(?,?,?)", (vid, name.strip(), encoded))
         conn.commit()
     return vid
+
+
+def import_customers_csv(content: str, *, commit: bool = False) -> dict[str, Any]:
+    """Validate/preview customer CSV and optionally commit valid non-duplicates atomically.
+
+    Accepted headers: display_name (required), email, phone, organization.
+    Duplicate emails are reported and skipped; no automatic merge occurs.
+    """
+    import csv, io
+    if not isinstance(content,str) or len(content.encode("utf-8"))>5*1024*1024:
+        raise ValueError("Customer CSV must be no larger than 5 MiB")
+    reader=csv.DictReader(io.StringIO(content))
+    headers={str(x or "").strip().lower() for x in (reader.fieldnames or [])}
+    if "display_name" not in headers:
+        raise ValueError("CSV requires a display_name header")
+    rows=[]; errors=[]; seen=set()
+    for line,row in enumerate(reader,start=2):
+        if line>5002:
+            raise ValueError("Customer import is limited to 5,000 data rows")
+        clean={str(k or "").strip().lower():str(v or "").strip() for k,v in row.items() if k}
+        name=clean.get("display_name","")
+        email=clean.get("email","").lower()
+        if not name or len(name)>200:
+            errors.append({"row":line,"error":"display_name is required and limited to 200 characters"}); continue
+        if email and (len(email)>254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+",email)):
+            errors.append({"row":line,"error":"email address is invalid"}); continue
+        if email and email in seen:
+            errors.append({"row":line,"error":"duplicate email within this file; review manually"}); continue
+        if email: seen.add(email)
+        rows.append({"display_name":name,"email":email or None,"phone":clean.get("phone","")[:80] or None,
+                     "organization":clean.get("organization","")[:200] or None,"row":line})
+    with get_db() as conn:
+        existing={str(r[0]).lower() for r in conn.execute("SELECT email FROM customers WHERE email IS NOT NULL AND merged_into IS NULL")}
+        ready=[]; duplicates=[]
+        for row in rows:
+            (duplicates if row["email"] and row["email"] in existing else ready).append(row)
+        if not commit:
+            return {"accepted":len(ready),"duplicates":len(duplicates),"errors":errors,"preview":ready[:100]}
+        conn.execute("BEGIN IMMEDIATE")
+        committed=[]
+        for row in ready:
+            if row["email"] and conn.execute("SELECT 1 FROM customers WHERE lower(email)=lower(?) AND merged_into IS NULL",(row["email"],)).fetchone():
+                duplicates.append(row); continue
+            cid=_id()
+            conn.execute("INSERT INTO customers(customer_id,display_name,email,phone,organization) VALUES(?,?,?,?,?)",
+                (cid,row["display_name"],row["email"],row["phone"],row["organization"]))
+            committed.append(cid)
+        conn.execute("INSERT INTO audit_events(event_id,action,entity_type,entity_id,details_json) VALUES(?,?,?,?,?)",
+            (_id(),"customer_import","import",str(len(committed)),json.dumps({"count":len(committed),"skipped_duplicates":len(duplicates),"errors":len(errors)})))
+        conn.commit()
+        return {"accepted":len(committed),"duplicates":len(duplicates),"errors":errors,"preview":ready[:100]}

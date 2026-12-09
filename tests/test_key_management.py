@@ -9,7 +9,9 @@ from leadlift.key_management import (
 
 
 class WinVaultKeyring:
-    pass
+    __module__ = "keyring.backends.Windows"
+    def get_password(self, service, username): return None
+    def set_password(self, service, username, password): pass
 
 
 def test_generate_db_key_length():
@@ -53,3 +55,12 @@ def test_get_db_key_generates_and_stores():
         assert len(key) == 64
         set_mock.assert_called_once()
 
+
+
+def test_get_db_key_rejects_non_hex_material():
+    import pytest
+    backend = WinVaultKeyring()
+    backend.get_password = lambda service, name: "z" * 64
+    with patch("leadlift.key_management.keyring.get_keyring", return_value=backend):
+        with pytest.raises(RuntimeError, match="unavailable"):
+            get_db_key()

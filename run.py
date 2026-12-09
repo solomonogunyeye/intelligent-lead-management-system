@@ -77,9 +77,15 @@ def main() -> int:
         "streamlit",
         "run",
         str(ROOT / "leadlift" / "ui.py"),
+        "--server.address",
+        "127.0.0.1",
         "--server.port",
         str(PORT),
         "--server.headless",
+        "true",
+        "--server.enableCORS",
+        "true",
+        "--server.enableXsrfProtection",
         "true",
     ]
     try:

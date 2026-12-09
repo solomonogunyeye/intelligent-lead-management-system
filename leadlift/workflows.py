@@ -54,19 +54,37 @@ def create_recommended_followups(limit: int = 100) -> int:
 
 
 def transition_inquiry(inquiry_id: str, new_status: str, reason: str = "") -> None:
-    """Transition through the existing canonical status graph with audit history."""
+    """Atomically apply an administrator-configured canonical transition."""
     try:
-        target = InquiryStatus(new_status)
+        target=InquiryStatus(new_status)
     except ValueError as exc:
         raise ValueError("Unknown inquiry status") from exc
-    from leadlift.repository import get_repository
-    record = get_repository().get(inquiry_id)
-    if record is None:
-        raise ValueError("Inquiry not found")
-    error = StatusManager.validate_transition(record.status, target)
-    if error:
-        raise ValueError(error)
-    if target in {InquiryStatus.QUALIFIED, InquiryStatus.PROPOSAL_SENT, InquiryStatus.WON} and not (record.customer_name or record.customer_email or record.customer_phone):
-        raise ValueError("Add customer contact information before moving to this stage")
-    # Repository records status history in a single transaction with update.
-    get_repository().update_status(inquiry_id, target, (reason or "User transition")[:500])
+    with get_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row=conn.execute("SELECT status,customer_name,customer_email,customer_phone FROM inquiries WHERE inquiry_id=?",(inquiry_id,)).fetchone()
+        if row is None:
+            raise ValueError("Inquiry not found")
+        try: current=InquiryStatus(row["status"])
+        except ValueError as exc: raise ValueError("Inquiry has an unsupported current stage") from exc
+        if current==target:
+            conn.rollback()
+            return
+        if StatusManager.validate_transition(current,target):
+            raise ValueError(f"Transition from {current.value} to {target.value} is not in the allowed workflow")
+        active=conn.execute("SELECT active FROM pipeline_stages WHERE status=?",(target.value,)).fetchone()
+        edge=conn.execute("SELECT enabled FROM pipeline_transitions WHERE from_status=? AND to_status=?",(current.value,target.value)).fetchone()
+        if not active or not active["active"] or not edge or not edge["enabled"]:
+            raise ValueError("This pipeline stage or transition is disabled")
+        if target in {InquiryStatus.QUALIFIED,InquiryStatus.PROPOSAL_SENT,InquiryStatus.WON} and not (row["customer_name"] or row["customer_email"] or row["customer_phone"]):
+            raise ValueError("Add customer contact information before moving to this stage")
+        import json
+        from datetime import datetime,timezone
+        timestamp=datetime.now(timezone.utc).isoformat().replace("+00:00","Z")
+        cursor=conn.execute("UPDATE inquiries SET status=?,updated_at=? WHERE inquiry_id=? AND status=?",(target.value,timestamp,inquiry_id,current.value))
+        if cursor.rowcount!=1:
+            raise RuntimeError("Inquiry changed concurrently; reload and try again")
+        conn.execute("INSERT INTO status_history(inquiry_id,previous_status,new_status,changed_at,reason) VALUES(?,?,?,?,?)",
+                     (inquiry_id,current.value,target.value,timestamp,(reason or "User transition")[:500]))
+        conn.execute("INSERT INTO audit_events(event_id,action,entity_type,entity_id,details_json,created_at) VALUES(?,?,?,?,?,?)",
+                     (str(uuid.uuid4()),"pipeline_transition","inquiry",inquiry_id,json.dumps({"from":current.value,"to":target.value}),timestamp))
+        conn.commit()

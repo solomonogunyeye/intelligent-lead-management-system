@@ -30,8 +30,8 @@ from leadlift.db import init_db_with_migrations
 from tests.test_support import _safe_cleanup_directory
 
 
-class TestKeyringBackend:
-    """Ephemeral test-only backend; never used by application runtime."""
+class _TestSecretService:
+    """Ephemeral test-only Secret Service-shaped backend; never runtime code."""
     def __init__(self):
         self.values = {}
 
@@ -40,6 +40,8 @@ class TestKeyringBackend:
 
     def set_password(self, service, username, password):
         self.values[(service, username)] = password
+
+TestKeyringBackend = type("Keyring", (_TestSecretService,), {"__module__": "keyring.backends.SecretService"})
 
 
 @pytest.fixture(autouse=True)

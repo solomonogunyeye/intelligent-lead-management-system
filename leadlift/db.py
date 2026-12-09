@@ -8,6 +8,7 @@ import secrets
 import sqlite3
 import sqlcipher3.dbapi2 as sqlcipher
 import tempfile
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
@@ -18,9 +19,11 @@ from leadlift.key_management import get_db_key, get_secure_backend, is_secure_ba
 import logging
 
 _logger = get_logger("db")
+# Coordinates connection scopes, backups and atomic restore within this process.
+_DATABASE_LIFECYCLE_LOCK = threading.RLock()
 
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 # ---------------------------------------------------------------------------
@@ -258,12 +261,13 @@ def get_connection() -> sqlite3.Connection:
 
 @contextmanager
 def get_db() -> Iterator[sqlite3.Connection]:
-    """Context manager for database connections."""
-    conn = get_connection()
-    try:
-        yield conn
-    finally:
-        conn.close()
+    """Context manager coordinating access with online backup/restore operations."""
+    with _DATABASE_LIFECYCLE_LOCK:
+        conn = get_connection()
+        try:
+            yield conn
+        finally:
+            conn.close()
 
 
 def get_schema_version() -> int:
@@ -436,6 +440,26 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
         if "customer_id" not in inquiry_cols:
             conn.execute("ALTER TABLE inquiries ADD COLUMN customer_id TEXT REFERENCES customers(customer_id)")
 
+    if current_version < 6:
+        conn.execute("""CREATE TABLE IF NOT EXISTS pipeline_stages (
+            status TEXT PRIMARY KEY, position INTEGER NOT NULL UNIQUE,
+            active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS pipeline_transitions (
+            from_status TEXT NOT NULL, to_status TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+            PRIMARY KEY(from_status,to_status)
+        )""")
+        from leadlift.models import InquiryStatus
+        statuses=list(InquiryStatus)
+        for position, stage in enumerate(statuses):
+            conn.execute("INSERT OR IGNORE INTO pipeline_stages(status,position,active) VALUES(?,?,1)", (stage.value,position))
+        for source, targets in InquiryStatus.valid_transitions().items():
+            for target in targets:
+                conn.execute("INSERT OR IGNORE INTO pipeline_transitions(from_status,to_status,enabled) VALUES(?,?,1)",
+                             (source.value,target.value))
+
     _set_schema_version_on_conn(conn, SCHEMA_VERSION)
 
 
@@ -558,8 +582,8 @@ def reset_db(
     init_db_with_migrations(db_path=path)
 
 
-def create_backup() -> dict:
-    """Create a verified backup of the SQLite database.
+def _create_backup_locked() -> dict:
+    """Create a verified backup of the SQLCipher database.
 
     Uses SQLite's online backup API for safe concurrent access.
     Returns a dict with success status, path, integrity results, and any error.
@@ -681,6 +705,12 @@ def create_backup() -> dict:
             source_conn.close()
         if dest_conn:
             dest_conn.close()
+
+
+def create_backup() -> dict:
+    """Create and verify an encrypted backup while serializing local DB access."""
+    with _DATABASE_LIFECYCLE_LOCK:
+        return _create_backup_locked()
 
 
 def _apply_backup_retention(backup_dir: Path, retention: int) -> None:

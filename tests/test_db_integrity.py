@@ -243,7 +243,7 @@ class TestSaveIfNotDuplicate:
 class TestMigrations:
     def test_fresh_db(self, temp_db):
         v = get_schema_version()
-        assert v == 5
+        assert v == 6
         conn = _connect_db(temp_db)
         conn.row_factory = sqlcipher3.Row
         idx = conn.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_inquiries_source_message'").fetchone()
@@ -279,7 +279,7 @@ class TestMigrations:
 
         migrate_db()
         v = get_schema_version()
-        assert v == 5
+        assert v == 6
 
         conn = _connect_db(db_path)
         tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
@@ -334,7 +334,7 @@ class TestMigrations:
 
         migrate_db()
         v = get_schema_version()
-        assert v == 5
+        assert v == 6
 
         conn = _connect_db(db_path)
         cols = [r[1] for r in conn.execute("PRAGMA table_info(inquiries)").fetchall()]
@@ -368,7 +368,7 @@ class TestMigrations:
 
         migrate_db()
         v = get_schema_version()
-        assert v == 5
+        assert v == 6
 
         conn = _connect_db(db_path)
         conn.row_factory = sqlcipher3.Row
@@ -420,7 +420,7 @@ class TestMigrations:
         init_db_with_migrations()
         init_db_with_migrations()
         v = get_schema_version()
-        assert v == 5
+        assert v == 6
 
     def test_null_identifiers(self, temp_db):
         conn = _connect_db(temp_db)
