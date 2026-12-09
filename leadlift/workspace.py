@@ -63,6 +63,20 @@ def customer_profile(customer_id: str) -> dict[str, Any] | None:
                 "notes": [dict(r) for r in notes], "followups": tasks, "status_history": history}
 
 
+def link_inquiry_customer(inquiry_id: str, customer_id: str) -> None:
+    """Attach an existing inquiry to an active customer with an audit trail."""
+    with get_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        customer = conn.execute("SELECT 1 FROM customers WHERE customer_id=? AND merged_into IS NULL", (customer_id,)).fetchone()
+        inquiry = conn.execute("SELECT 1 FROM inquiries WHERE inquiry_id=?", (inquiry_id,)).fetchone()
+        if not customer or not inquiry:
+            raise ValueError("Active customer and inquiry must both exist")
+        conn.execute("UPDATE inquiries SET customer_id=?,updated_at=datetime('now') WHERE inquiry_id=?", (customer_id, inquiry_id))
+        conn.execute("INSERT INTO audit_events(event_id,action,entity_type,entity_id,details_json) VALUES(?,?,?,?,?)",
+                     (_id(), "inquiry_customer_link", "inquiry", inquiry_id, json.dumps({"customer_id": customer_id})))
+        conn.commit()
+
+
 def add_customer_note(customer_id: str, note: str) -> str:
     text = (note or "").strip()
     if not text or len(text) > 10000:

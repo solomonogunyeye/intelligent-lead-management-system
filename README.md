@@ -1,6 +1,6 @@
 # LEADLIFT
 
-LEADLIFT is a Streamlit customer-inquiry manager for small service businesses. It preserves the existing channel adapters, encrypted SQLCipher persistence, AI-assisted extraction/drafting, inquiry workflows, follow-ups and reporting. This release adds a versioned customer-workspace foundation and reusable services for profiles, explicit customer merges, notes, templates and saved filters.
+LEADLIFT is a Streamlit customer-inquiry manager for small service businesses. It preserves the existing channel adapters, encrypted SQLCipher persistence, AI-assisted extraction/drafting, inquiry workflows, follow-ups and reporting. This release adds a versioned customer workspace, inquiry-to-customer linking, human-reviewed duplicate search, explicit customer merges, notes, communication templates, reusable inquiry workspaces, configurable follow-up recommendations and recorded-data performance metrics.
 
 ## Requirements and setup
 
@@ -12,13 +12,13 @@ LEADLIFT is a Streamlit customer-inquiry manager for small service businesses. I
 python -m venv .venv
 . .venv/bin/activate              # Windows: .venv\\Scripts\\activate
 python -m pip install --upgrade pip
-python -m pip install -e .
+python -m pip install -e . -c requirements-lock.txt
 cp .env.example .env              # review settings; never put secrets in source control
 python run.py init-db
 python run.py
 ```
 
-Open http://localhost:8503. Optional adapters require their extras, e.g. `pip install -e '.[browser]'` or `pip install -e '.[gmail]'`. Configure integrations only through their documented secure credentials/configuration mechanisms. No communication is automatically sent by template or AI draft functionality.
+Open http://localhost:8501. Optional adapters require their extras, e.g. `pip install -e '.[browser]'` or `pip install -e '.[gmail]'`. Live URL extraction needs Playwright plus an installed Chromium runtime; local HTML parsing and e-mail extraction do not launch Chromium. Configure integrations only through their documented secure credentials/configuration mechanisms. No communication is automatically sent by template or AI draft functionality. AI processing sends inquiry context to the configured Ollama endpoint; the default is local (`127.0.0.1`). A remote `OLLAMA_HOST` may transmit customer data outside the machine, so configure one only after assessing provider privacy, retention and authorization.
 
 ## Current application architecture
 
@@ -28,7 +28,8 @@ Open http://localhost:8503. Optional adapters require their extras, e.g. `pip in
 - `leadlift/ai/` processes inquiry text and validates AI extraction/draft output. Customer content is untrusted; review drafts before use.
 - `leadlift/repository.py`, `models.py`, `tasks.py`, and `dashboard.py` implement business/data workflows.
 - `leadlift/db.py` initializes encrypted SQLCipher storage and runs schema migrations; `key_management.py` abstracts OS keyring access.
-- `leadlift/workspace.py` provides customer records/profile aggregation, human-reviewed possible duplicate search, confirmation-gated merges, notes, reusable draft templates and stored filter configurations.
+- `leadlift/workspace.py`, `workflows.py`, and `analytics.py` provide customer profiles/links/merges/notes, saved filter configurations, configurable follow-up recommendations, validated status transitions, and timestamp-derived performance metrics.
+- `leadlift/ui_pages/customers.py` provides the customer workspace and template management, integrated into the Streamlit navigation.
 
 Intake flows from channel adapters to validated inquiry models, deduplication and encrypted persistence; users review/manage inquiries and tasks; dashboard/reporting aggregates recorded data. Integrations can require external credentials/services and are not all verifiable offline.
 

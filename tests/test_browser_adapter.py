@@ -32,7 +32,7 @@ def clean_db(isolated_database):
     reset_test_database(isolated_database, Path(isolated_database).parent)
 
 
-FIXTURE_DIR = os.path.join(os.path.dirname(__file__), "..", "data")
+FIXTURE_DIR = os.path.join(os.path.dirname(__file__), "fixtures")
 
 
 class TestBrowserAdapter:

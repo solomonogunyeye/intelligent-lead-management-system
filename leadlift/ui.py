@@ -52,23 +52,27 @@ def _apply_visual_foundation():
     st.markdown("""
     <style>
     :root {
-        --primary: #1E3A5F;
-        --accent: #E8743B;
-        --success: #28A745;
-        --warning: #FFC107;
-        --danger: #DC3545;
-        --text: #212529;
-        --text-muted: #6C757D;
-        --bg: #F8F9FA;
-        --border: #DEE2E6;
+        --primary: #174c3c;
+        --accent: #c5683e;
+        --success: #26734d;
+        --warning: #9a6413;
+        --danger: #a63838;
+        --text: #202925;
+        --text-muted: #64716b;
+        --bg: #f3f5f2;
+        --border: #d9dfdb;
+        --surface: #ffffff;
     }
-    h1 { color: var(--primary); font-weight: 600; font-size: 1.75rem; }
-    h2 { color: var(--primary); font-weight: 600; font-size: 1.25rem; }
-    h3 { color: var(--text); font-weight: 600; font-size: 1rem; }
-    .block-container { padding: 1.5rem 2rem; max-width: 1200px; }
-    .stButton button { border-radius: 4px; font-weight: 500; }
-    [data-testid="stMetric"] { background-color: white; border: 1px solid var(--border); border-radius: 4px; padding: 0.75rem; }
-    section[data-testid="stSidebar"] { background-color: var(--bg); }
+    html, body, [class*="css"] { color: var(--text); }
+    h1 { color: var(--text); font-weight: 650; font-size: 1.8rem; }
+    h2 { color: var(--text); font-weight: 620; font-size: 1.3rem; }
+    h3 { color: var(--text); font-weight: 600; font-size: 1.02rem; }
+    .block-container { padding: 1.4rem 2.2rem 3rem; max-width: 1320px; }
+    .stButton button, .stDownloadButton button { border-radius: 5px; font-weight: 550; min-height: 2.5rem; }
+    [data-testid="stMetric"] { background: var(--surface); border: 0; border-radius: 5px; padding: .85rem 1rem; }
+    [data-testid="stMetricLabel"] { color: var(--text-muted); }
+    section[data-testid="stSidebar"] { background: var(--bg); border-right: 1px solid var(--border); }
+    @media (max-width: 700px) { .block-container { padding: 1rem .8rem 2rem; } }
     </style>
     """, unsafe_allow_html=True)
 
@@ -82,6 +86,14 @@ def render_header():
 
 def render_dashboard():
     st.header("Dashboard")
+    from leadlift.analytics import performance_metrics
+    period = st.selectbox("Performance period", [7, 30, 90, 365], index=1, format_func=lambda d: f"Last {d} days")
+    metrics = performance_metrics(period)
+    a, b, c = st.columns(3)
+    a.metric("Conversion rate", "—" if metrics["calculated_conversion_rate"] is None else f"{metrics['calculated_conversion_rate']:.1%}")
+    b.metric("Average first response", "Not recorded" if metrics["average_response_hours"] is None else f"{metrics['average_response_hours']:.1f} hours")
+    c.metric("Average resolution", "Not recorded" if metrics["average_resolution_hours"] is None else f"{metrics['average_resolution_hours']:.1f} hours")
+    st.caption("Calculated from recorded inquiry and status-history timestamps. Response/resolution averages omit inquiries without matching history.")
     dashboard = Dashboard(get_repository())
     summary = dashboard.summary()
 
@@ -114,6 +126,13 @@ def render_inquiries():
 
     # Search and filter controls
     st.subheader("Search & Filter")
+    from leadlift.workspace import save_view
+    from leadlift.db import get_db
+    import json
+    with get_db() as conn:
+        stored_views = conn.execute("SELECT view_id,name,filters_json FROM saved_views ORDER BY name LIMIT 100").fetchall()
+    view_labels = {"Current filters": None, **{row["name"]: row for row in stored_views}}
+    selected_view = st.selectbox("Saved workspace", list(view_labels), key="inquiry_saved_view")
     col1, col2, col3 = st.columns(3)
     with col1:
         search_query = st.text_input("Search", placeholder="Search by name, email, phone, service, or message...")
@@ -128,11 +147,22 @@ def render_inquiries():
     with col5:
         date_from = st.date_input("From Date", value=None)
 
-    # Apply search and filters
+    # Apply search and filters; saved views persist only non-sensitive query constraints.
     status = None if status_filter == "All" else InquiryStatus(status_filter)
     source = None if source_filter == "All" else source_filter
     date_from_str = date_from.isoformat() if date_from else None
-
+    if selected_view != "Current filters":
+        saved = view_labels[selected_view]
+        try:
+            filter_values = json.loads(saved["filters_json"])
+            search_query = str(filter_values.get("query", ""))[:200]
+            status_value = filter_values.get("status")
+            status = InquiryStatus(status_value) if status_value in {s.value for s in InquiryStatus} else None
+            source = str(filter_values.get("source", ""))[:100] or None
+            priority_min = max(0.0, min(1.0, float(filter_values.get("priority_min", 0))))
+            date_from_str = str(filter_values.get("date_from", ""))[:10] or None
+        except (ValueError, TypeError, json.JSONDecodeError):
+            st.error("Saved workspace filters are invalid")
     inquiries = repository.search_and_filter(
         query=search_query,
         status=status,
@@ -143,6 +173,16 @@ def render_inquiries():
 
     # Show count
     st.write(f"**{len(inquiries)} inquiries found**")
+    with st.form("save_inquiry_view"):
+        view_name = st.text_input("Save these filters as a workspace")
+        if st.form_submit_button("Save workspace"):
+            try:
+                save_view(view_name, {"query": search_query, "status": status.value if status else None,
+                    "source": source, "priority_min": priority_min if priority_min > 0 else 0,
+                    "date_from": date_from_str})
+                st.success("Workspace saved")
+            except (ValueError, TypeError) as exc:
+                st.error(str(exc))
 
     # Show inquiry table
     st.subheader("All Inquiries")
@@ -220,16 +260,29 @@ def render_inquiry_detail(inquiry, repository):
         st.text("Requested Service: " + str(inquiry.requested_service or 'Not provided'))
         st.text("Budget (stated): " + str(inquiry.budget_stated or 'Not provided'))
         if inquiry.budget_inferred:
-            st.write(f"**Budget (inferred):** {inquiry.budget_inferred}")
+            st.text("Budget (inferred): " + str(inquiry.budget_inferred))
         st.text("Timeline (stated): " + str(inquiry.timeline_stated or 'Not provided'))
         if inquiry.timeline_inferred:
-            st.write(f"**Timeline (inferred):** {inquiry.timeline_inferred}")
+            st.text("Timeline (inferred): " + str(inquiry.timeline_inferred))
         st.write(f"**Source:** {inquiry.source.value}")
         st.text(inquiry.original_text)
 
         st.write("**Workflow**")
         st.write(f"**Status:** {inquiry.status.value}")
         st.write(f"**Priority:** {inquiry.priority_score:.2f}")
+        from leadlift.status import StatusManager
+        allowed = [inquiry.status] + StatusManager.valid_transitions(inquiry.status)
+        with st.form(f"pipeline_transition_{inquiry.inquiry_id}"):
+            target_status = st.selectbox("Move to stage", allowed, format_func=lambda value: value.value)
+            transition_reason = st.text_input("Transition note", max_chars=500)
+            if st.form_submit_button("Update stage") and target_status != inquiry.status:
+                try:
+                    from leadlift.workflows import transition_inquiry
+                    transition_inquiry(inquiry.inquiry_id, target_status.value, transition_reason)
+                    st.success("Inquiry stage updated")
+                    st.rerun()
+                except ValueError as exc:
+                    st.error(str(exc))
         if inquiry.priority_explanation:
             with st.expander("Priority Explanation"):
                 st.text(inquiry.priority_explanation)
@@ -246,15 +299,15 @@ def render_inquiry_detail(inquiry, repository):
         st.write(f"**State:** {state_colors.get(ai_state, '⚪')} {ai_state.title()}")
 
         if inquiry.classification:
-            st.write(f"**Classification:** {inquiry.classification} ({inquiry.classification_source})")
+            st.text(f"Classification: {inquiry.classification} ({inquiry.classification_source})")
 
         if inquiry.missing_information:
             st.write("**Missing Information:**")
             for mi in inquiry.missing_information:
-                st.write(f"  - {mi.description} ({mi.importance})")
+                st.text(f"{mi.description} ({mi.importance})")
 
         if inquiry.recommended_next_action:
-            st.write(f"**Recommended Action:** {inquiry.recommended_next_action}")
+            st.text("Recommended Action: " + str(inquiry.recommended_next_action))
 
         # AI Processing controls
         st.markdown("---")
@@ -310,6 +363,32 @@ def render_inquiry_detail(inquiry, repository):
                             st.session_state[f"editing_{draft.draft_id}"] = False
                             st.rerun()
 
+    # Apply saved communication templates as user-reviewed drafts only.
+    from leadlift.workspace import render_template
+    from leadlift.db import get_db
+    with get_db() as conn:
+        templates = conn.execute("SELECT template_id,name,body FROM communication_templates ORDER BY name LIMIT 100").fetchall()
+    if templates:
+        st.subheader("Draft from template")
+        template_by_name = {row["name"]: row for row in templates}
+        selected_template = st.selectbox("Template", list(template_by_name), key=f"template_select_{inquiry.inquiry_id}")
+        row = template_by_name[selected_template]
+        initial = render_template(row["body"], {"customer_name": inquiry.customer_name or "",
+            "inquiry_reference": inquiry.inquiry_id, "assigned_representative": "",
+            "inquiry_status": inquiry.status.value, "relevant_date": inquiry.received_at,
+            "business_contact": ""})
+        draft_text = st.text_area("Review and edit draft", initial, key=f"template_draft_{inquiry.inquiry_id}", height=140)
+        st.download_button("Download draft text", draft_text, file_name=f"{inquiry.inquiry_id}-draft.txt", mime="text/plain")
+        if st.button("Save communication draft", key=f"save_template_draft_{inquiry.inquiry_id}"):
+            try:
+                from leadlift.models import ResponseDraft
+                repository.save_draft(ResponseDraft(inquiry_id=inquiry.inquiry_id, draft_text=draft_text,
+                    generated_by="template", status="draft"))
+                st.success("Draft saved for review; nothing has been sent")
+                st.rerun()
+            except Exception:
+                st.error("Draft could not be saved")
+
     # Original message
     st.markdown("---")
     st.write("**Original Message**")
@@ -334,10 +413,18 @@ def render_import():
     st.header("Import Inquiries")
     st.markdown("Upload a CSV file with inquiries to import.")
 
-    uploaded_file = st.file_uploader("CSV file", type=["csv"])
+    uploaded_file = st.file_uploader("CSV file", type=["csv"], max_upload_size=6)
 
     if uploaded_file is not None:
-        csv_content = uploaded_file.getvalue().decode("utf-8")
+        raw = uploaded_file.getvalue()
+        if len(raw) > 5 * 1024 * 1024:
+            st.error("CSV exceeds the 5 MiB import limit")
+            return
+        try:
+            csv_content = raw.decode("utf-8-sig", errors="strict")
+        except UnicodeDecodeError:
+            st.error("CSV must be valid UTF-8 text")
+            return
 
         from leadlift.adapters.csv import CSVAdapter
         adapter = CSVAdapter()
@@ -390,8 +477,8 @@ def render_process():
         with st.container():
             col1, col2, col3 = st.columns([3, 1, 1])
             with col1:
-                st.write(f"**{inquiry.inquiry_id}** - {inquiry.customer_name or 'Unknown'} - {inquiry.requested_service or 'No service'}")
-                st.caption(f"Status: {inquiry.status.value} | AI: {inquiry.ai_state.value} | {inquiry.original_text[:100]}...")
+                st.text(f"{inquiry.inquiry_id} - {inquiry.customer_name or 'Unknown'} - {inquiry.requested_service or 'No service'}")
+                st.text(f"Status: {inquiry.status.value} | AI: {inquiry.ai_state.value} | {inquiry.original_text[:100]}...")
             with col2:
                 st.write(f"Priority: {inquiry.priority_score:.2f}")
             with col3:
@@ -467,13 +554,13 @@ def render_browser_intake():
             if inquiry.missing_information:
                 st.subheader("⚠️ Missing Information")
                 for mi in inquiry.missing_information:
-                    st.write(f"  - {mi.description} ({mi.importance})")
+                    st.text(f"{mi.description} ({mi.importance})")
             
             # Duplicate check
             if result.duplicate_check:
                 st.warning(f"⚠️ Potential duplicates found: {len(result.duplicate_check)} existing inquiry(ies)")
                 for dup in result.duplicate_check:
-                    st.write(f"  - {dup.inquiry_id}: {dup.customer_name or 'Unknown'} ({dup.customer_email or 'No email'})")
+                    st.text(f"{dup.inquiry_id}: {dup.customer_name or 'Unknown'} ({dup.customer_email or 'No email'})")
             
             # Original text preview
             with st.expander("📄 Original Extracted Text"):
@@ -502,7 +589,7 @@ def render_browser_intake():
             st.warning("📭 This page does not appear to contain a service inquiry")
             if result.warnings:
                 for w in result.warnings:
-                    st.write(f"  - {w['message']}")
+                    st.text(str(w.get("message", "")))
             if st.button("Try another page"):
                 del st.session_state["browser_extraction_result"]
                 st.rerun()
@@ -548,13 +635,98 @@ def render_browser_intake():
                         st.error(f"Failed: {e}")
 
 
+def render_whatsapp_intake():
+    """Signed WhatsApp payload review and confirmed inquiry save."""
+    from leadlift.ui_pages.webhook_intake import process_payload, confirm_save
+    adapter = WhatsAppIntakeAdapter()
+    st.header("WhatsApp intake")
+    result = process_payload("whatsapp", adapter, auth_field="signature")
+    if result:
+        inquiry = result.extracted_inquiry
+        if inquiry:
+            st.text(inquiry.original_text)
+        st.text("Message ID: " + str(result.message_id or "Not provided"))
+        st.text("Sender Phone: " + str(result.sender_phone or "Not provided"))
+        st.text("Sender Name: " + str(result.sender_name or "Not provided"))
+        st.text("Conversation ID: " + str(result.conversation_id or "Not provided"))
+        st.text("Customer Name: " + str(result.extracted_inquiry.customer_name if result.extracted_inquiry else "Not provided"))
+        st.text("Customer Phone: " + str(result.extracted_inquiry.customer_phone if result.extracted_inquiry else "Not provided"))
+        st.text("Status: " + str(result.status))
+        confirm_save(result, adapter, "whatsapp")
+
+
 def render_instagram_intake():
-    """Instagram Professional inbound intake interface."""
-    st.header("Instagram Intake")
+    """Signed Instagram payload review and confirmed inquiry save."""
+    from leadlift.ui_pages.webhook_intake import process_payload, confirm_save
+    adapter = InstagramIntakeAdapter()
+    st.header("Instagram intake")
+    result = process_payload("instagram", adapter, auth_field="signature")
+    if result:
+        inquiry = result.extracted_inquiry
+        if inquiry:
+            st.text(inquiry.original_text)
+        st.text("Message ID: " + str(result.message_id or "Not provided"))
+        st.text("Sender ID: " + str(result.sender_id or "Not provided"))
+        st.text("Sender Name: " + str(result.sender_name or "Not provided"))
+        st.text("Conversation ID: " + str(result.conversation_id or "Not provided"))
+        st.text("Customer Name: " + str(result.extracted_inquiry.customer_name if result.extracted_inquiry else "Not provided"))
+        st.text("Customer Phone: " + str(result.extracted_inquiry.customer_phone if result.extracted_inquiry else "Not provided"))
+        st.text("Status: " + str(result.status))
+        confirm_save(result, adapter, "instagram")
+
 
 def render_facebook_intake():
-    """Facebook Page Messenger inbound intake interface."""
-    st.header("Facebook Messenger Intake")
+    """Signed Facebook payload review and confirmed inquiry save."""
+    from leadlift.ui_pages.webhook_intake import process_payload, confirm_save
+    adapter = FacebookIntakeAdapter()
+    st.header("Facebook Messenger intake")
+    result = process_payload("facebook", adapter, auth_field="signature")
+    if result:
+        inquiry = result.extracted_inquiry
+        if inquiry:
+            st.text(inquiry.original_text)
+        st.text("Message ID: " + str(result.message_id or "Not provided"))
+        st.text("Sender ID: " + str(result.sender_id or "Not provided"))
+        st.text("Sender Name: " + str(result.sender_name or "Not provided"))
+        st.text("Conversation ID: " + str(result.conversation_id or "Not provided"))
+        st.text("Customer Name: " + str(result.extracted_inquiry.customer_name if result.extracted_inquiry else "Not provided"))
+        st.text("Customer Phone: " + str(result.extracted_inquiry.customer_phone if result.extracted_inquiry else "Not provided"))
+        st.text("Status: " + str(result.status))
+        confirm_save(result, adapter, "facebook")
+
+
+def render_telegram_intake():
+    """Telegram secret-token payload review and confirmed inquiry save."""
+    from leadlift.ui_pages.webhook_intake import process_payload, confirm_save
+    adapter = TelegramIntakeAdapter()
+    st.header("Telegram intake")
+    result = process_payload("telegram", adapter, auth_field="token")
+    if result:
+        inquiry = result.extracted_inquiry
+        if inquiry:
+            st.text(inquiry.original_text)
+        st.text("Message ID: " + str(result.message_id or "Not provided"))
+        st.text("Update ID: " + str(result.update_id or "Not provided"))
+        st.text("Sender ID: " + str(result.sender_id or "Not provided"))
+        st.text("Sender Name: " + str(result.sender_name or "Not provided"))
+        st.text("Chat ID: " + str(result.chat_id or "Not provided"))
+        st.text("Chat Type: " + str(result.chat_type or "Not provided"))
+        st.text("Customer Name: " + str(result.extracted_inquiry.customer_name if result.extracted_inquiry else "Not provided"))
+        st.text("Customer Phone: " + str(result.extracted_inquiry.customer_phone if result.extracted_inquiry else "Not provided"))
+        st.text("Status: " + str(result.status))
+        confirm_save(result, adapter, "telegram")
+
+
+def render_website_form_intake():
+    """Website form token validation, manual review and confirmed save."""
+    from leadlift.ui_pages.webhook_intake import process_payload, confirm_save
+    adapter = WebsiteFormIntakeAdapter()
+    st.header("Website form intake")
+    result = process_payload("website_form", adapter, auth_field="token")
+    if result:
+        st.text("Submission ID: " + str(result.submission_id or "Not provided"))
+        st.text("Status: " + str(result.status))
+        confirm_save(result, adapter, "website_form")
 
 
 def render_followups():
@@ -562,10 +734,27 @@ def render_followups():
     st.header("Follow-ups")
     repository = get_repository()
     tasks = repository.get_all_tasks()
-
-    if not tasks:
-        st.info("No follow-up tasks found.")
-        return
+    from leadlift.workflows import configure_followup_rule, followup_recommendations, create_recommended_followups
+    with st.expander("Follow-up rules", expanded=False):
+        with st.form("followup_rule"):
+            rule_name = st.text_input("Rule name")
+            rule_status = st.selectbox("When inquiry is", [s.value for s in InquiryStatus])
+            delay_hours = st.number_input("No activity for (hours)", min_value=1, max_value=8760, value=48)
+            if st.form_submit_button("Save rule"):
+                try:
+                    configure_followup_rule(rule_name, rule_status, int(delay_hours))
+                    st.success("Rule saved")
+                except ValueError as exc:
+                    st.error(str(exc))
+    recommendations = followup_recommendations()
+    st.subheader("Recommended attention")
+    if recommendations:
+        st.dataframe([{ "Inquiry": r["inquiry_id"], "Customer": r["customer_name"] or "Unknown", "Rule": r["rule_name"], "Due": r["due_at"] } for r in recommendations], hide_index=True, use_container_width=True)
+        if st.button("Create follow-up tasks from recommendations"):
+            st.success(f"Created {create_recommended_followups()} follow-up tasks")
+            st.rerun()
+    else:
+        st.caption("No inquiry currently meets a configured rule")
 
     pending = [t for t in tasks if not t.completed]
     completed = [t for t in tasks if t.completed]
@@ -586,7 +775,7 @@ def render_followups():
         st.subheader("Pending")
         for t in pending:
             if t not in overdue:
-                st.write(t.description + " - Due: " + str(t.due_at))
+                st.text(t.description + " - Due: " + str(t.due_at))
                 if st.button("Complete", key="complete_" + t.task_id):
                     repository.complete_task(t.task_id)
                     st.rerun()
@@ -606,16 +795,22 @@ def render_intake():
     st.header("Intake")
     st.markdown("Select an intake channel to process inquiries.")
 
-    channel = st.selectbox("Intake Channel", ["Manual", "CSV Import", "Browser", "Instagram", "Facebook"])
+    channel = st.selectbox("Intake channel", ["Manual", "CSV Import", "Browser", "WhatsApp", "Instagram", "Facebook", "Telegram", "Website Form"])
 
     if channel == "Manual" or channel == "CSV Import":
         render_import()
     elif channel == "Browser":
         render_browser_intake()
+    elif channel == "WhatsApp":
+        render_whatsapp_intake()
     elif channel == "Instagram":
         render_instagram_intake()
     elif channel == "Facebook":
         render_facebook_intake()
+    elif channel == "Telegram":
+        render_telegram_intake()
+    elif channel == "Website Form":
+        render_website_form_intake()
 
 
 def render_reports():
@@ -794,10 +989,13 @@ def main():
     from leadlift.ui_state import init_session_state
     init_session_state()
 
-    nav = st.sidebar.radio("Navigate", ["Dashboard", "Inquiries", "Follow-ups", "Intake", "Intelligence", "Reports", "Settings"])
+    nav = st.sidebar.radio("Workspace", ["Dashboard", "Inquiries", "Customers", "Follow-ups", "Intake", "Intelligence", "Reports", "Settings"])
 
     if nav == "Dashboard":
         render_dashboard()
+    elif nav == "Customers":
+        from leadlift.ui_pages.customers import render
+        render()
     elif nav == "Inquiries":
         render_inquiries()
     elif nav == "Follow-ups":

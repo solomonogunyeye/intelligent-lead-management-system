@@ -200,22 +200,21 @@ class BrowserAdapter(BaseAdapter):
         self._initialized = False
         
     async def __aenter__(self):
-        """Async context manager entry - launches browser with guaranteed cleanup on failure."""
+        """Enter without starting Chromium; local HTML parsing needs no browser."""
+        return self
+
+    async def _ensure_browser(self) -> None:
+        """Start a constrained browser only for live URL navigation."""
+        if self.page:
+            return
         from playwright.async_api import async_playwright
-        
         self._playwright = await async_playwright().start()
         try:
             self.browser = await self._playwright.chromium.launch(headless=True)
-            self.context = await self.browser.new_context(
-                # Disable JavaScript for security when extracting from uploaded HTML
-                # Note: For extract_from_url we may want JS, but we use a separate method
-                java_script_enabled=True,
-            )
+            self.context = await self.browser.new_context(java_script_enabled=False)
             self.page = await self.context.new_page()
             self._initialized = True
-            return self
         except Exception:
-            # Clean up on any initialization failure
             await self._cleanup()
             raise
             
@@ -286,7 +285,11 @@ class BrowserAdapter(BaseAdapter):
             BrowserExtractionResult with extracted inquiry or error info
         """
         if not self.page:
-            raise RuntimeError("Browser not initialized. Use async context manager.")
+            try:
+                await self._ensure_browser()
+            except Exception as exc:
+                return BrowserExtractionResult(status=ExtractionStatus.ERROR,
+                    error_message="Isolated browser runtime is unavailable")
             
         # Validate initial URL
         valid, error = validate_url(url)
@@ -612,6 +615,8 @@ class BrowserAdapter(BaseAdapter):
         """Determine whether content qualifies as an inquiry."""
         if not original_text or not original_text.strip():
             return ExtractionStatus.NO_INQUIRY
+        if len(original_text.strip()) < 15:
+            return ExtractionStatus.INSUFFICIENT
         
         # Check for clearly non-inquiry patterns (spam/newsletter)
         # These have clear indicators that they are NOT inquiries
@@ -637,7 +642,7 @@ class BrowserAdapter(BaseAdapter):
         if has_intent and has_concrete_field:
             return ExtractionStatus.SUCCESS
 
-        if has_intent or original_text.strip():
+        if has_intent:
             return ExtractionStatus.INSUFFICIENT
 
         return ExtractionStatus.NO_INQUIRY
@@ -832,7 +837,7 @@ async def extract_from_file(file_path: str) -> BrowserIntakeResult:
         extraction_result = await adapter.extract_from_html(html, base_url=f"file://{file_path}")
     
     return BrowserIntakeResult(
-        success=extraction_result.status in (ExtractionStatus.SUCCESS, ExtractionStatus.INSUFFICIENT),
+        success=extraction_result.status == ExtractionStatus.SUCCESS or (extraction_result.status == ExtractionStatus.INSUFFICIENT and extraction_result.inquiry is not None),
         inquiry=extraction_result.inquiry,
         extraction_result=extraction_result,
         error_message=extraction_result.error_message if extraction_result.status == ExtractionStatus.ERROR else None,

@@ -23,10 +23,32 @@ from pathlib import Path
 from typing import Generator
 
 import pytest
+from unittest.mock import patch
 
 from leadlift.config import get_settings
 from leadlift.db import init_db_with_migrations
 from tests.test_support import _safe_cleanup_directory
+
+
+class TestKeyringBackend:
+    """Ephemeral test-only backend; never used by application runtime."""
+    def __init__(self):
+        self.values = {}
+
+    def get_password(self, service, username):
+        return self.values.get((service, username))
+
+    def set_password(self, service, username, password):
+        self.values[(service, username)] = password
+
+
+@pytest.fixture(autouse=True)
+def test_keyring(monkeypatch):
+    # Test-only fake. Production key management still fails closed without an
+    # OS credential store. This keeps test runs isolated and cross-platform.
+    backend = TestKeyringBackend()
+    monkeypatch.setattr("leadlift.key_management.keyring.get_keyring", lambda: backend)
+    yield backend
 
 
 @pytest.fixture

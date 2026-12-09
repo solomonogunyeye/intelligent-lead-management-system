@@ -32,19 +32,29 @@ def check_port(port: int) -> bool:
 
 
 def main() -> int:
+    args = sys.argv[1:]
+    if args and args[0] in ("-h", "--help"):
+        print("Usage: python run.py [init-db]\n\nWithout a command, initializes storage and starts the local Streamlit UI.\n'init-db' initializes or migrates encrypted storage and exits.")
+        return 0
+    if args and args != ["init-db"]:
+        print("Usage: python run.py [init-db]")
+        return 2
+    init_only = args == ["init-db"]
+
     os.environ.setdefault("PYTHONPATH", str(ROOT))
     os.environ.setdefault("DATABASE_PATH", str(DB_PATH))
     os.environ.setdefault("LOG_DIR", str(ROOT / "leadlift" / "data" / "logs"))
 
-    if check_port(PORT):
+    if not init_only and check_port(PORT):
         print(f"LEADLIFT appears to be already running at {URL}")
         return 0
 
-    try:
-        import streamlit  # noqa: F401
-    except Exception as exc:
-        print(f"Missing dependency: streamlit ({exc})")
-        return 1
+    if not init_only:
+        try:
+            import streamlit  # noqa: F401
+        except Exception as exc:
+            print(f"Missing dependency: streamlit ({exc})")
+            return 1
 
     try:
         subprocess.run(
@@ -56,6 +66,10 @@ def main() -> int:
     except subprocess.CalledProcessError as exc:
         print(f"Database initialization failed: {exc}")
         return 1
+
+    if init_only:
+        print("Encrypted database initialized and migrations applied.")
+        return 0
 
     cmd = [
         str(VENV_PYTHON),

@@ -337,10 +337,10 @@ def _set_schema_version_on_conn(conn: sqlite3.Connection, version: int) -> None:
         INSERT OR REPLACE INTO schema_version (id, version, updated_at)
         VALUES (1, ?, datetime('now'))
     """, (version,))
-    conn.commit()
 
 
-def _run_migrations(conn: sqlite3.Connection) -> None:
+
+def _apply_migrations(conn: sqlite3.Connection) -> None:
     """Run migrations on an open connection."""
     current_version = _get_schema_version_from_conn(conn)
 
@@ -394,10 +394,7 @@ def _run_migrations(conn: sqlite3.Connection) -> None:
         """)
 
     if current_version < 5:
-        inquiry_cols = [row[1] for row in conn.execute("PRAGMA table_info(inquiries)").fetchall()]
-        if "customer_id" not in inquiry_cols:
-            conn.execute("ALTER TABLE inquiries ADD COLUMN customer_id TEXT REFERENCES customers(customer_id)")
-        conn.executescript("""
+        migration_statements = """
             CREATE TABLE IF NOT EXISTS customers (
                 customer_id TEXT PRIMARY KEY,
                 display_name TEXT NOT NULL,
@@ -431,9 +428,28 @@ def _run_migrations(conn: sqlite3.Connection) -> None:
                 delay_hours INTEGER NOT NULL CHECK(delay_hours BETWEEN 1 AND 8760),
                 active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))
             );
-        """)
+        """.split(";")
+        for statement in migration_statements:
+            if statement.strip():
+                conn.execute(statement)
+        inquiry_cols = [row[1] for row in conn.execute("PRAGMA table_info(inquiries)").fetchall()]
+        if "customer_id" not in inquiry_cols:
+            conn.execute("ALTER TABLE inquiries ADD COLUMN customer_id TEXT REFERENCES customers(customer_id)")
 
     _set_schema_version_on_conn(conn, SCHEMA_VERSION)
+
+
+def _run_migrations(conn: sqlite3.Connection) -> None:
+    """Apply all outstanding schema changes atomically."""
+    if _get_schema_version_from_conn(conn) >= SCHEMA_VERSION:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        _apply_migrations(conn)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
 
 
 def migrate_db(db_path: str | Path | None = None) -> None:
@@ -701,6 +717,8 @@ def list_backups() -> list:
             "path": str(b),
             "size_bytes": b.stat().st_size,
         })
+    return result
+
 
 def check_database_health() -> dict:
     """Perform a read-only health check on the database.

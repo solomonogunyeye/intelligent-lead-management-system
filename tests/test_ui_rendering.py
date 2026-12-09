@@ -103,7 +103,7 @@ class TestUIRenderingSmoke:
     def test_app_loads(self, isolated_database):
         from streamlit.testing.v1 import AppTest
         reset_test_database(isolated_database, Path(isolated_database).parent)
-        at = AppTest.from_file("C:/Users/OGUNYEYE SOLOMON/Projects/Test/leadlift_recovery_candidate/leadlift/ui.py")
+        at = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "leadlift" / "ui.py"))
         at.run(timeout=10)
         assert not at.exception
         reset_test_database(isolated_database, Path(isolated_database).parent)
@@ -146,7 +146,7 @@ class TestBrowserUIRendering:
     def test_browser_page_loads(self, isolated_database):
         from streamlit.testing.v1 import AppTest
         reset_test_database(isolated_database, Path(isolated_database).parent)
-        at = AppTest.from_file("C:/Users/OGUNYEYE SOLOMON/Projects/Test/leadlift_recovery_candidate/leadlift/ui.py")
+        at = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "leadlift" / "ui.py"))
         at.run(timeout=10)
         assert not at.exception
         reset_test_database(isolated_database, Path(isolated_database).parent)
@@ -197,14 +197,14 @@ class TestUINavigation:
     def test_app_loads(self, isolated_database):
         from streamlit.testing.v1 import AppTest
         reset_test_database(isolated_database, Path(isolated_database).parent)
-        at = AppTest.from_file("C:/Users/OGUNYEYE SOLOMON/Projects/Test/leadlift_recovery_candidate/leadlift/ui.py")
+        at = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "leadlift" / "ui.py"))
         at.run(timeout=10)
         assert not at.exception
 
     def test_all_pages_render(self, isolated_database):
         from streamlit.testing.v1 import AppTest
         reset_test_database(isolated_database, Path(isolated_database).parent)
-        at = AppTest.from_file("C:/Users/OGUNYEYE SOLOMON/Projects/Test/leadlift_recovery_candidate/leadlift/ui.py")
+        at = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "leadlift" / "ui.py"))
         at.run(timeout=10)
         assert not at.exception
         pages = ["Dashboard", "Inquiries", "Follow-ups", "Intake", "Intelligence", "Reports", "Settings"]
