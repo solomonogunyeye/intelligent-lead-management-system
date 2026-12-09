@@ -8,7 +8,7 @@ Date: 2026-12-09 (UTC). Branch: `arena/45cf44a2-intelligent-lead-management-sy`.
 - Focused restore + backup tests: 26 passed.
 - Focused pipeline and workflow tests: 45 passed.
 - SQLCipher FTS5 availability checked in an in-memory connection.
-- `pip-audit -r requirements-lock.txt --format json`: reported three CVEs in `soupsieve==2.10` (CVE-2026-126190, CVE-2026-126193, CVE-2026-126191). Candidate fix release requires Python >=3.11.5; current sandbox is Python 3.11.2. Pinned 3.0.1 is yanked and audit still flags the same issues, so it is not accepted as resolved. Release build must move to Python >=3.11.5 and refresh a non-yanked SoupSieve fix before clearing this gate.
+- Initial `pip-audit -r requirements-lock.txt` against the installed lock reported three CVEs in `soupsieve==2.10` (CVE-2026-126190, CVE-2026-126193, CVE-2026-126191). The dependency was updated to the fixed `soupsieve==3.0.2` and project minimum Python was raised to 3.11.5. This sandbox is Python 3.11.2; pip-audit cannot install/resolve that lock here (`3.0.2 Requires-Python >=3.11.5`), so the patched lock is not independently audited in a compatible interpreter. Treat the dependency gate as pending until a clean Python >=3.11.5 environment runs pip-audit and tests.
 - App HTTP health endpoint responds 200, but that is not proof of usable app startup: the current OS has no keyring DBus Secret Service daemon/runtime and application initialization fails closed on key retrieval.
 
 ## Implemented in this working tree
