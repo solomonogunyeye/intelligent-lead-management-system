@@ -127,7 +127,7 @@ def inquiry_summary_card(
 
 
 def render_sign_in_page(auth) -> None:
-    """Render the redesigned professional sign-in page — single centered card."""
+    """Render the redesigned professional sign-in page using st.form for proper button placement."""
     theme_mode = st.session_state.get("leadlift_theme", "light")
     is_dark = theme_mode == "dark"
 
@@ -147,109 +147,53 @@ def render_sign_in_page(auth) -> None:
     display: none !important;
 }
 
-/* Centered authentication card layout */
-.leadlift-signin-page {
-    min-height: 100vh;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--surface-app-bg);
-    padding: var(--space-8) var(--space-4);
+/* Aggressively remove all padding for login page */
+.stApp:has(#leadlift-signin-root) .main {
+    padding: 0 !important;
+    max-width: 100% !important;
 }
 
-.leadlift-signin-card {
+.stApp:has(#leadlift-signin-root) .block-container {
+    padding: 0 !important;
+    max-width: 100% !important;
+}
+
+.stApp:has(#leadlift-signin-root) .stApp > div:first-child {
+    padding: 0 !important;
+}
+
+/* Sign-in page layout - flex column to push form to top */
+.leadlift-signin-page {
+    min-height: 100vh;
+    background: var(--surface-app-bg);
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    padding-top: 10vh;
+    padding-bottom: var(--space-8);
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
+}
+
+/* Style the stForm as the card */
+.stApp:has(#leadlift-signin-root) .stForm {
     width: 100%;
     max-width: 440px;
     background: var(--surface-primary);
     border: 1px solid var(--card-border);
     border-radius: var(--radius-2xl);
-    padding: var(--space-10);
+    padding: var(--space-8);
     box-shadow: var(--shadow-lg);
+    margin-top: 0;
+    flex-shrink: 0;
 }
 
-.leadlift-signin-brand {
-    text-align: center;
-    margin-bottom: var(--space-8);
-}
-
-.leadlift-signin-logo {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 56px;
-    height: 56px;
-    background: var(--brand-professional-blue);
-    border-radius: var(--radius-xl);
-    margin: 0 auto var(--space-5);
-    box-shadow: var(--shadow-md);
-}
-
-.leadlift-signin-logo svg {
-    width: 32px;
-    height: 32px;
-}
-
-.leadlift-signin-title {
-    font-size: var(--size-2xl);
-    font-weight: var(--weight-bold);
-    line-height: var(--line-tight);
-    color: var(--text-primary);
-    margin: 0 0 var(--space-2);
-    letter-spacing: -0.01em;
-}
-
-.leadlift-signin-subtitle {
-    font-size: var(--size-md);
-    line-height: var(--line-relaxed);
-    color: var(--text-secondary);
-    margin: 0 0 var(--space-8);
-}
-
-.leadlift-signin-form {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-4);
-}
-
-.leadlift-signin-form .stTextInput > div > div > input {
-    height: 48px !important;
-    font-size: var(--size-md) !important;
-    padding: 0 var(--space-3) !important;
-    border-radius: var(--radius-md) !important;
-    border: 1px solid var(--input-border) !important;
-    background: var(--input-bg) !important;
-    color: var(--input-text) !important;
-    transition: border-color var(--transition-fast), box-shadow var(--transition-fast) !important;
-}
-
-.leadlift-signin-form .stTextInput > div > div > input:focus {
-    border-color: var(--input-focus-border) !important;
-    box-shadow: 0 0 0 3px var(--input-focus-ring) !important;
-    outline: none !important;
-}
-
-.leadlift-signin-form .stTextInput label {
-    font-size: var(--size-sm) !important;
-    font-weight: var(--weight-semibold) !important;
-    color: var(--text-primary) !important;
-    margin-bottom: var(--space-1) !important;
-}
-
-.leadlift-signin-form .stTextInput > div {
-    margin-bottom: 0 !important;
-}
-
-.leadlift-signin-form .stCheckbox {
-    margin: var(--space-1) 0 var(--space-2) !important;
-}
-
-.leadlift-signin-form .stCheckbox label {
-    font-size: var(--size-sm) !important;
-    color: var(--text-secondary) !important;
-}
-
-.leadlift-signin-form button[kind="primaryFormSubmit"] {
-    height: 48px !important;
+/* Style form submit button */
+.stApp:has(#leadlift-signin-root) .stForm button[data-testid="stBaseButton-primary"] {
+    width: 100%;
+    height: 44px !important;
     font-size: var(--size-md) !important;
     font-weight: var(--weight-semibold) !important;
     border-radius: var(--radius-md) !important;
@@ -259,54 +203,203 @@ def render_sign_in_page(auth) -> None:
     margin-top: var(--space-2) !important;
     transition: background-color var(--transition-fast), border-color var(--transition-fast) !important;
 }
-
-.leadlift-signin-form button[kind="primaryFormSubmit"]:hover {
+.stApp:has(#leadlift-signin-root) .stForm button[data-testid="stBaseButton-primary"]:hover {
     background: var(--btn-primary-hover) !important;
     border-color: var(--btn-primary-hover) !important;
 }
-
-.leadlift-signin-form button[kind="primaryFormSubmit"]:focus-visible {
+.stApp:has(#leadlift-signin-root) .stForm button[data-testid="stBaseButton-primary"]:focus-visible {
     outline: none;
     box-shadow: 0 0 0 3px var(--btn-primary-focus-ring);
 }
 
+/* Form elements inside stForm */
+.stApp:has(#leadlift-signin-root) .stForm .stTextInput > div > div > input {
+    height: 44px !important;
+    font-size: var(--size-md) !important;
+    padding: 0 var(--space-3) !important;
+    border-radius: var(--radius-md) !important;
+    border: 1px solid var(--input-border) !important;
+    background: var(--input-bg) !important;
+    color: var(--input-text) !important;
+    transition: border-color var(--transition-fast), box-shadow var(--transition-fast) !important;
+}
+.stApp:has(#leadlift-signin-root) .stForm .stTextInput > div > div > input:focus {
+    border-color: var(--input-focus-border) !important;
+    box-shadow: 0 0 0 3px var(--input-focus-ring) !important;
+    outline: none !important;
+}
+.stApp:has(#leadlift-signin-root) .stForm .stTextInput label {
+    font-size: var(--size-sm) !important;
+    font-weight: var(--weight-semibold) !important;
+    color: var(--text-primary) !important;
+    margin-bottom: var(--space-1) !important;
+}
+.stApp:has(#leadlift-signin-root) .stForm .stCheckbox {
+    margin: var(--space-1) 0 var(--space-2) !important;
+}
+.stApp:has(#leadlift-signin-root) .stForm .stCheckbox label {
+    font-size: var(--size-sm) !important;
+    color: var(--text-secondary) !important;
+}
+
+/* Brand and text styles */
+.leadlift-signin-brand {
+    text-align: center;
+    margin-bottom: var(--space-5);
+}
+
+.leadlift-signin-logo {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    background: var(--brand-professional-blue);
+    border-radius: var(--radius-xl);
+    margin: 0 auto var(--space-4);
+    box-shadow: var(--shadow-md);
+}
+
+.leadlift-signin-logo svg {
+    width: 28px;
+    height: 28px;
+}
+
+.leadlift-signin-title {
+    font-size: var(--size-xl);
+    font-weight: var(--weight-bold);
+    line-height: var(--line-tight);
+    color: var(--text-primary);
+    margin: 0 0 var(--space-1);
+    letter-spacing: -0.01em;
+}
+
+.leadlift-signin-welcome {
+    font-size: var(--size-lg);
+    font-weight: var(--weight-semibold);
+    line-height: var(--line-tight);
+    color: var(--text-primary);
+    margin: 0 0 var(--space-1);
+    text-align: center;
+}
+
+.leadlift-signin-subtitle {
+    font-size: var(--size-sm);
+    line-height: var(--line-normal);
+    color: var(--text-secondary);
+    margin: 0 0 var(--space-5);
+}
+
+/* Footer and security */
 .leadlift-signin-footer {
-    margin-top: var(--space-6);
+    margin-top: var(--space-4);
     text-align: center;
     font-size: var(--size-sm);
     color: var(--text-muted);
 }
 
 .leadlift-signin-security {
-    margin-top: var(--space-8);
+    margin-top: var(--space-5);
     text-align: center;
     font-size: var(--size-xs);
     color: var(--text-muted);
-    padding-top: var(--space-4);
+    padding-top: var(--space-3);
     border-top: 1px solid var(--border-divider);
 }
 
 .leadlift-signin-copyright {
-    margin-top: var(--space-4);
+    margin-top: var(--space-3);
     text-align: center;
     font-size: var(--size-xs);
     color: var(--text-muted);
     opacity: 0.7;
 }
 
+/* Responsive */
 @media (max-width: 639px) {
-    .leadlift-signin-card {
-        padding: var(--space-6);
+    .leadlift-signin-page {
+        padding: var(--space-4) var(--space-3);
+        align-items: flex-start;
+        min-height: auto;
+        padding-top: 5vh;
+    }
+    .stApp:has(#leadlift-signin-root) .stForm {
+        padding: var(--space-5);
         border-radius: var(--radius-xl);
+        width: 100%;
+        max-width: none;
     }
     .leadlift-signin-title {
         font-size: var(--size-xl);
     }
-    .leadlift-signin-form .stTextInput > div > div > input {
-        height: 48px !important;
+    .leadlift-signin-welcome {
+        font-size: var(--size-lg);
+        margin: 0 0 var(--space-1);
     }
-    .leadlift-signin-form button[kind="primaryFormSubmit"] {
-        height: 48px !important;
+    .leadlift-signin-subtitle {
+        margin: 0 0 var(--space-5);
+        font-size: var(--size-sm);
+    }
+    .stApp:has(#leadlift-signin-root) .stForm .stTextInput > div > div > input {
+        height: 44px !important;
+    }
+    .stApp:has(#leadlift-signin-root) .stForm .stCheckbox {
+        margin: var(--space-1) 0 !important;
+    }
+    .stApp:has(#leadlift-signin-root) .stForm button[data-testid="stBaseButton-primary"] {
+        height: 44px !important;
+        margin-top: var(--space-1) !important;
+    }
+    .leadlift-signin-footer {
+        margin-top: var(--space-4);
+        font-size: var(--size-xs);
+    }
+    .leadlift-signin-security {
+        margin-top: var(--space-4);
+        padding-top: var(--space-3);
+        font-size: var(--size-xs);
+    }
+    .leadlift-signin-copyright {
+        margin-top: var(--space-2);
+        font-size: var(--size-xs);
+    }
+}
+
+@media (max-height: 700px) {
+    .leadlift-signin-page {
+        padding: var(--space-4) var(--space-3);
+        align-items: flex-start;
+        min-height: auto;
+        padding-top: 5vh;
+    }
+    .stApp:has(#leadlift-signin-root) .stForm {
+        padding: var(--space-5);
+    }
+    .leadlift-signin-brand {
+        margin-bottom: var(--space-3);
+    }
+    .leadlift-signin-welcome {
+        margin: 0 0 var(--space-1);
+    }
+    .leadlift-signin-subtitle {
+        margin: 0 0 var(--space-4);
+    }
+    .stApp:has(#leadlift-signin-root) .stForm .stTextInput > div > div > input {
+        height: 44px !important;
+    }
+    .stApp:has(#leadlift-signin-root) .stForm button[data-testid="stBaseButton-primary"] {
+        height: 44px !important;
+        margin-top: var(--space-1) !important;
+    }
+    .leadlift-signin-footer {
+        margin-top: var(--space-3);
+    }
+    .leadlift-signin-security {
+        margin-top: var(--space-4);
+        padding-top: var(--space-3);
+    }
+    .leadlift-signin-copyright {
+        margin-top: var(--space-2);
     }
 }
 </style>
@@ -325,19 +418,24 @@ def render_sign_in_page(auth) -> None:
     st.markdown(
         f"""
 <div class="leadlift-signin-page" id="leadlift-signin-root">
-    <div class="leadlift-signin-card">
-        <div class="leadlift-signin-brand">
-            <div class="leadlift-signin-logo">{logo_svg}</div>
-            <h1 class="leadlift-signin-title">LEADLIFT</h1>
-            <p class="leadlift-signin-subtitle">Sign in to your LEADLIFT workspace to continue managing your business.</p>
-        </div>
 """,
         unsafe_allow_html=True,
     )
 
     show_password = st.checkbox("Show password", key="leadlift_show_password")
     with st.form("leadlift_login_form", clear_on_submit=False):
-        st.markdown('<div class="leadlift-signin-form">', unsafe_allow_html=True)
+        st.markdown('<div class="leadlift-signin-card">', unsafe_allow_html=True)
+        st.markdown(
+            f"""
+            <div class="leadlift-signin-brand">
+                <div class="leadlift-signin-logo">{logo_svg}</div>
+                <h1 class="leadlift-signin-title">LEADLIFT</h1>
+            </div>
+            <h2 class="leadlift-signin-welcome">Welcome back</h2>
+            <p class="leadlift-signin-subtitle">Sign in to your LEADLIFT workspace to continue managing your business.</p>
+""",
+            unsafe_allow_html=True,
+        )
         username = st.text_input("Username", max_chars=128, autocomplete="username")
         password = st.text_input(
             "Password",
@@ -376,4 +474,4 @@ def render_sign_in_page(auth) -> None:
         unsafe_allow_html=True,
     )
 
-    st.markdown("</div></div>", unsafe_allow_html=True)
+    st.markdown("</div>", unsafe_allow_html=True)
