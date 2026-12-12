@@ -60,11 +60,12 @@ def main() -> int:
     args = sys.argv[1:]
     if args and args[0] in ("-h", "--help"):
         print(
-            "Usage: python run.py [preflight [--browser]|init-db|create-admin|change-password|create-api-token|create-api-write-token|rotate-api-token|revoke-api-token|api]\n\n"
+            "Usage: python run.py [preflight [--browser]|init-db|create-admin|reset-admin|change-password|create-api-token|create-api-write-token|rotate-api-token|revoke-api-token|api]\n\n"
             "Without a command, runs preflight, initializes encrypted storage, then starts Streamlit.\n"
             "'preflight' checks readiness without migrating or initializing user data; '--browser' requires Chromium.\n"
             "'init-db' initializes or migrates encrypted storage and exits.\n"
             "'create-admin' securely provisions the single administrator in the OS keyring.\n"
+            "'reset-admin' removes all administrator credentials (preserves data and encryption keys).\n"
             "'change-password' rotates the administrator credential.\n"
             "'create-api-token' provisions a one-time-displayed, read-only API token.\n"
             "'create-api-write-token' provisions a one-time-displayed read/write/import/export token.\n"
@@ -75,11 +76,11 @@ def main() -> int:
         )
         return 0
 
-    allowed = {"preflight", "init-db", "create-admin", "change-password", "create-api-token", "create-api-write-token", "rotate-api-token", "revoke-api-token", "api"}
+    allowed = {"preflight", "init-db", "create-admin", "reset-admin", "change-password", "create-api-token", "create-api-write-token", "rotate-api-token", "revoke-api-token", "api"}
     if args and (args[0] not in allowed or
                  (args[0] == "preflight" and (len(args) > 2 or (len(args) == 2 and args[1] != "--browser"))) or
                  (args[0] != "preflight" and len(args) != 1)):
-        print("Usage: python run.py [preflight [--browser]|init-db|create-admin|change-password|create-api-token|create-api-write-token|rotate-api-token|revoke-api-token|api]")
+        print("Usage: python run.py [preflight [--browser]|init-db|create-admin|reset-admin|change-password|create-api-token|create-api-write-token|rotate-api-token|revoke-api-token|api]")
         return 2
 
     _set_runtime_environment()
@@ -154,6 +155,28 @@ def main() -> int:
             print(f"Password rotation failed: {exc}")
             return 1
         print("Administrator password rotated; existing sessions are revoked on next request.")
+        return 0
+
+    if command == "reset-admin":
+        import getpass
+        from leadlift.auth import delete_admin_credentials
+        print("WARNING: This will permanently delete all administrator credentials.")
+        print("Customer data, database encryption keys, and API tokens will be PRESERVED.")
+        print("You will need to create a new administrator after this operation.")
+        confirm = input("Type RESET to confirm: ").strip()
+        if confirm != "RESET":
+            print("Reset cancelled.")
+            return 1
+        try:
+            deleted = delete_admin_credentials()
+            if deleted:
+                print("Administrator credentials removed from OS keyring.")
+                print("Active sessions have been invalidated.")
+            else:
+                print("No administrator credentials were found.")
+        except Exception as exc:
+            print(f"Administrator reset failed ({type(exc).__name__}).")
+            return 1
         return 0
 
     if command == "create-admin":

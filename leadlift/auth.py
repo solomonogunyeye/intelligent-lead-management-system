@@ -286,3 +286,29 @@ def current_user() -> Optional[str]:
 
 def verify_user(username: str,password: str) -> bool:
     return authenticate(username,password)
+
+
+def delete_admin_credentials() -> bool:
+    """Delete all administrator authentication credentials from the OS keyring.
+    
+    Returns True if credentials were found and deleted, False if none existed.
+    Does not affect database encryption keys or API tokens.
+    """
+    backend = get_credential_store()
+    deleted_any = False
+    
+    # Delete password hash
+    if backend.get_password(KEY_SERVICE, KEY_NAME) is not None:
+        backend.delete_password(KEY_SERVICE, KEY_NAME)
+        deleted_any = True
+    
+    # Delete username
+    if backend.get_password(KEY_SERVICE, USER_NAME_KEY) is not None:
+        backend.delete_password(KEY_SERVICE, USER_NAME_KEY)
+        deleted_any = True
+    
+    # Invalidate any active sessions for the deleted credentials
+    with _SESSION_LOCK:
+        _ACTIVE_SESSIONS.clear()
+    
+    return deleted_any
