@@ -318,43 +318,61 @@ def _migrate_plaintext_db_if_needed() -> None:
         integrity = plain_conn.execute("PRAGMA integrity_check").fetchone()
         if not integrity or integrity[0] != "ok":
             raise RuntimeError("Plaintext database failed integrity check; refusing migration")
-        dump = plain_conn.iterdump()
-        stage_fd, stage_name = tempfile.mkstemp(prefix=f".{db_path.name}.encrypted-", dir=str(db_path.parent))
-        os.close(stage_fd)
-        encrypted_path = Path(stage_name)
-        enc_conn = None
-        try:
-            enc_conn = sqlcipher.connect(str(encrypted_path))
-            enc_conn.execute('PRAGMA key = "x\'{}\'"'.format(get_db_key()))
-            for statement in dump:
-                if statement.strip():
-                    enc_conn.execute(statement)
-            enc_conn.commit()
-            enc_conn.close(); enc_conn = None
-            os.chmod(encrypted_path, 0o600)
-            verify_conn = _connect_db(encrypted_path)
-            try:
-                if verify_conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                    raise RuntimeError("Encrypted migration failed integrity verification")
-            finally:
-                verify_conn.close()
-            backup_path = db_path.with_name(db_path.name + ".plaintext.bak")
-            if backup_path.exists():
-                raise RuntimeError("Plaintext migration backup already exists; refusing to overwrite")
-            os.replace(db_path, backup_path)
-            try:
-                os.replace(encrypted_path, db_path)
-                os.chmod(db_path, 0o600)
-            except Exception:
-                os.replace(backup_path, db_path)
-                raise
-        except Exception:
-            if enc_conn is not None:
-                enc_conn.close()
-            encrypted_path.unlink(missing_ok=True)
-            raise
+        dump = list(plain_conn.iterdump())
     finally:
         plain_conn.close()
+    stage_fd, stage_name = tempfile.mkstemp(prefix=f".{db_path.name}.encrypted-", dir=str(db_path.parent))
+    os.close(stage_fd)
+    encrypted_path = Path(stage_name)
+    enc_conn = None
+    try:
+        enc_conn = sqlcipher.connect(str(encrypted_path))
+        enc_conn.execute('PRAGMA key = "x\'{}\'"'.format(get_db_key()))
+        for statement in dump:
+            if statement.strip():
+                enc_conn.execute(statement)
+        enc_conn.commit()
+        enc_conn.close(); enc_conn = None
+        os.chmod(encrypted_path, 0o600)
+        verify_conn = _connect_db(encrypted_path)
+        try:
+            if verify_conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise RuntimeError("Encrypted migration failed integrity verification")
+        finally:
+            verify_conn.close()
+        backup_path = db_path.with_name(db_path.name + ".plaintext.bak")
+        if backup_path.exists():
+            raise RuntimeError("Plaintext migration backup already exists; refusing to overwrite")
+        # On Windows, file locks may persist briefly after close; retry replace.
+        max_attempts = 5
+        for attempt in range(max_attempts):
+            try:
+                os.replace(db_path, backup_path)
+                break
+            except PermissionError:
+                if attempt == max_attempts - 1:
+                    raise
+                import time
+                time.sleep(0.1 * (attempt + 1))
+        try:
+            for attempt in range(max_attempts):
+                try:
+                    os.replace(encrypted_path, db_path)
+                    break
+                except PermissionError:
+                    if attempt == max_attempts - 1:
+                        raise
+                    import time
+                    time.sleep(0.1 * (attempt + 1))
+            os.chmod(db_path, 0o600)
+        except Exception:
+            os.replace(backup_path, db_path)
+            raise
+    except Exception:
+        if enc_conn is not None:
+            enc_conn.close()
+        encrypted_path.unlink(missing_ok=True)
+        raise
 
 
 def _open_connection() -> sqlite3.Connection:

@@ -48,9 +48,9 @@ class TestBrowserAdapter:
         assert result.inquiry is not None
 
         inquiry = result.inquiry
-        assert inquiry.customer_name == "Sarah Johnson"
-        assert inquiry.customer_email == "sarah@artisanjewelry.com"
-        assert inquiry.organization == "Artisan Jewelry Co."
+        assert inquiry.customer_name == "Jordan Example"
+        assert inquiry.customer_email == "lead@example.com"
+        assert inquiry.organization == "Example Artisan Shop."
         assert inquiry.requested_service == "E-Commerce"  # Text says "e-commerce website"
         assert inquiry.budget_stated is not None
         assert inquiry.timeline_stated is not None
@@ -68,9 +68,9 @@ class TestBrowserAdapter:
         assert result.inquiry is not None
 
         inquiry = result.inquiry
-        assert inquiry.customer_name == "Mike Chen"
-        assert inquiry.customer_email == "mike@denverplumbing.com"
-        assert inquiry.organization == "Denver Plumbing Pros"
+        assert inquiry.customer_name == "Alex Example"
+        assert inquiry.customer_email == "lead@example.com"
+        assert inquiry.organization == "Example Plumbing"
         assert inquiry.requested_service == "SEO"
         assert inquiry.budget_stated is not None
         # Phone should be missing

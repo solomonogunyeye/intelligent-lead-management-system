@@ -108,20 +108,46 @@ def _safe_cleanup_directory(temp_root: Path) -> None:
     # ------------------------------------------------------------------
     # Unlink regular files first (deepest first).
     for path in files_to_unlink:
-        path.unlink()
+        _windows_safe_unlink(path)
 
     # Unlink symlink links themselves (never their resolved targets).
     # is_symlink() returns True for dangling symlinks, so they are
     # correctly unlinked even though exists() returns False.
     for path in symlinks_to_unlink:
-        path.unlink()
+        _windows_safe_unlink(path)
 
     # Remove real directories (deepest first, after contents are gone).
     for dir_path in dirs_to_rmdir:
-        dir_path.rmdir()
+        _windows_safe_rmdir(dir_path)
 
     # Remove the temp_root directory itself.
-    resolved_root.rmdir()
+    _windows_safe_rmdir(resolved_root)
+
+
+def _windows_safe_unlink(path: Path, max_attempts: int = 20) -> None:
+    """Unlink a file with retry logic for Windows file locking."""
+    import time
+    for attempt in range(max_attempts):
+        try:
+            path.unlink()
+            return
+        except PermissionError:
+            if attempt == max_attempts - 1:
+                raise
+            time.sleep(0.1 * (attempt + 1))
+
+
+def _windows_safe_rmdir(path: Path, max_attempts: int = 20) -> None:
+    """Remove a directory with retry logic for Windows file locking."""
+    import time
+    for attempt in range(max_attempts):
+        try:
+            path.rmdir()
+            return
+        except PermissionError:
+            if attempt == max_attempts - 1:
+                raise
+            time.sleep(0.1 * (attempt + 1))
 
 
 def reset_test_database(db_path: str | Path, temp_root: str | Path) -> None:

@@ -40,19 +40,34 @@ class _TestSecretService:
     def set_password(self, service, username, password):
         self.values[(service, username)] = password
 
-TestKeyringBackend = type("Keyring", (_TestSecretService,), {"__module__": "keyring.backends.SecretService"})
+    def delete_password(self, service, username):
+        self.values.pop((service, username), None)
+
+
+# Use Windows backend module name so is_backend_for_platform passes on Windows.
+# The backend still behaves like an in-memory store; only the identity changes.
+import platform
+if platform.system() == "Windows":
+    TestKeyringBackend = type("WinVaultKeyring", (_TestSecretService,), {"__module__": "keyring.backends.Windows"})
+else:
+    TestKeyringBackend = type("Keyring", (_TestSecretService,), {"__module__": "keyring.backends.SecretService"})
 
 
 @pytest.fixture(autouse=True)
 def test_keyring(monkeypatch, request):
     # Explicit context-local identity injection for isolated tests only. Tests
     # of authentication, preflight, and startup security never receive it.
-    backend = TestKeyringBackend()
-    monkeypatch.setattr("leadlift.key_management.keyring.get_keyring", lambda: backend)
-    token = None
-    if request.module.__name__ not in {
+    excluded_modules = {
         "tests.test_auth", "tests.test_auth_ui", "tests.test_preflight", "tests.test_run_preflight", "tests.test_api"
-    }:
+    }
+    is_excluded = request.module.__name__ in excluded_modules
+
+    backend = TestKeyringBackend()
+    if not is_excluded:
+        monkeypatch.setattr("leadlift.key_management.keyring.get_keyring", lambda: backend)
+
+    token = None
+    if not is_excluded:
         from leadlift import auth
         from leadlift.preflight import PreflightReport
         token = auth._TEST_PRINCIPAL_CONTEXT.set("test-admin")
@@ -65,6 +80,16 @@ def test_keyring(monkeypatch, request):
         monkeypatch.setattr("leadlift.preflight.run_preflight", lambda **kwargs: PreflightReport(()))
         import streamlit as st
         st.cache_resource.clear()
+    else:
+        # For excluded modules that test real keyring behavior, clean up
+        # any existing test credentials to ensure test isolation.
+        from leadlift.key_management import get_secure_backend
+        real_backend = get_secure_backend()
+        for name in ("admin_password_hash", "admin_username", "operator", "another"):
+            try:
+                real_backend.delete_password("LEADLIFT_AUTH", name)
+            except Exception:
+                pass
     try:
         yield backend
     finally:

@@ -119,7 +119,7 @@ def test_context_isolation_and_failed_verification_clears_identity(monkeypatch):
 
 
 def test_token_scopes_enforced_for_each_operation_and_service_calls(monkeypatch):
-    token = "ll_read_only_credential"
+    token = "ll_read_only_credential_x"
     _store(monkeypatch, token, scopes=("read",))
     from leadlift.models import Inquiry
     from leadlift.repository import InquiryRepository
@@ -148,7 +148,7 @@ def test_write_capability_cannot_be_reused_inside_read_operation(monkeypatch):
 
 
 def test_api_database_scopes_enforce_read_only_and_close_connections(monkeypatch):
-    token = "ll_read_db_scope_token"
+    token = "ll_read_db_scope_token_x"
     _store(monkeypatch, token, scopes=("read", "write", "export"))
     import leadlift.db as db
 
