@@ -889,7 +889,16 @@ class GmailIntakeAdapter(BaseAdapter):
 
         try:
             import asyncio
-            result = asyncio.run(_run_extraction())
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                result = asyncio.run(_run_extraction())
+            else:
+                # Public extraction helper is synchronous and may be called from
+                # an async intake loop; isolate its local coroutine on a worker loop.
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    result = executor.submit(lambda: asyncio.run(_run_extraction())).result(timeout=30)
 
             if result.status == ExtractionStatus.SUCCESS and result.inquiry:
                 inquiry = self._map_to_email_inquiry(result.inquiry, metadata, full_text)

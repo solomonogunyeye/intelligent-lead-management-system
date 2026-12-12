@@ -18,6 +18,18 @@ from leadlift.models import (
 )
 
 
+def _authorize_api_mutation(resource: str, record_id: str, operation: str = "write") -> None:
+    """Apply token scope checks at the shared service/data-access boundary."""
+    from leadlift import auth
+    try:
+        from leadlift.api import _API_PRINCIPAL
+        is_api = _API_PRINCIPAL.get() is not None
+    except ImportError:
+        is_api = False
+    if is_api:
+        auth.authorize(operation, resource, record_id)
+
+
 class InquiryRepository:
     """Data access for inquiries and related records."""
 
@@ -30,6 +42,7 @@ class InquiryRepository:
         deletion/recreation of existing inquiries. Raises IntegrityError
         if an inquiry with the same inquiry_id already exists.
         """
+        _authorize_api_mutation("inquiry", inquiry.inquiry_id, "import")
         data = inquiry.to_db_dict()
         cols = ", ".join(data.keys())
         placeholders = ", ".join("?" for _ in data)
@@ -49,6 +62,7 @@ class InquiryRepository:
         Uses UPDATE ... SET ... WHERE inquiry_id = ?.
         Only updates fields present in the inquiry's to_db_dict().
         """
+        _authorize_api_mutation("inquiry", inquiry.inquiry_id)
         data = inquiry.to_db_dict()
         # Remove inquiry_id from SET clause (it's the key)
         inquiry_id = data.pop("inquiry_id", None)
@@ -79,6 +93,7 @@ class InquiryRepository:
 
         If a duplicate is detected, returns the existing inquiry.
         """
+        _authorize_api_mutation("inquiry", inquiry.inquiry_id, "import")
         data = inquiry.to_db_dict()
         cols = ", ".join(data.keys())
         placeholders = ", ".join("?" for _ in data)
@@ -205,6 +220,7 @@ class InquiryRepository:
 
     def update_status(self, inquiry_id: str, new_status: InquiryStatus, reason: Optional[str] = None) -> None:
         """Update an inquiry status and record the history entry."""
+        _authorize_api_mutation("inquiry", inquiry_id)
         valid_statuses = {s.value for s in InquiryStatus}
         if new_status.value not in valid_statuses:
             raise ValueError(f"Invalid status: {new_status}")
@@ -231,6 +247,7 @@ class InquiryRepository:
 
     def update_ai_state(self, inquiry_id: str, state: str, error_message: Optional[str] = None) -> None:
         """Update the AI processing state of an inquiry."""
+        _authorize_api_mutation("inquiry", inquiry_id)
         current = now_str()
         with get_db() as conn:
             conn.execute(
@@ -241,6 +258,7 @@ class InquiryRepository:
 
     def update_priority(self, inquiry_id: str, score: float, explanation: str) -> None:
         """Update priority score and explanation."""
+        _authorize_api_mutation("inquiry", inquiry_id)
         with get_db() as conn:
             conn.execute(
                 "UPDATE inquiries SET priority_score = ?, priority_explanation = ?, updated_at = ? WHERE inquiry_id = ?",
@@ -250,6 +268,7 @@ class InquiryRepository:
 
     def update_classification(self, inquiry_id: str, classification: str, source: str) -> None:
         """Update classification and classification source. Source is required."""
+        _authorize_api_mutation("inquiry", inquiry_id)
         with get_db() as conn:
             conn.execute(
                 "UPDATE inquiries SET classification = ?, classification_source = ?, updated_at = ? WHERE inquiry_id = ?",
@@ -259,6 +278,7 @@ class InquiryRepository:
 
     def increment_processed(self, inquiry_id: str) -> None:
         """Update last_processed_at timestamp."""
+        _authorize_api_mutation("inquiry", inquiry_id)
         with get_db() as conn:
             conn.execute(
                 "UPDATE inquiries SET last_processed_at = ? WHERE inquiry_id = ?",
@@ -268,6 +288,7 @@ class InquiryRepository:
 
     def delete(self, inquiry_id: str) -> bool:
         """Delete an inquiry and its related records."""
+        _authorize_api_mutation("inquiry", inquiry_id)
         with get_db() as conn:
             conn.execute("DELETE FROM status_history WHERE inquiry_id = ?", (inquiry_id,))
             conn.execute("DELETE FROM processing_history WHERE inquiry_id = ?", (inquiry_id,))
@@ -297,6 +318,7 @@ class InquiryRepository:
 
     def add_processing_entry(self, entry: ProcessingHistoryEntry, conn=None) -> int:
         """Record a processing history entry."""
+        _authorize_api_mutation("inquiry", entry.inquiry_id)
         data = entry.to_db_dict()
         cols = ", ".join(data.keys())
         placeholders = ", ".join("?" for _ in data)
@@ -331,6 +353,7 @@ class InquiryRepository:
 
     def save_task(self, task: FollowUpTask, conn=None) -> None:
         """Insert or replace a follow-up task."""
+        _authorize_api_mutation("followup", task.task_id)
         data = task.to_db_dict()
         cols = ", ".join(data.keys())
         placeholders = ", ".join("?" for _ in data)
@@ -379,6 +402,7 @@ class InquiryRepository:
 
     def complete_task(self, task_id: str, completed_at: Optional[str] = None) -> None:
         """Mark a task as completed."""
+        _authorize_api_mutation("followup", task_id)
         ts = completed_at or now_str()
         with get_db() as conn:
             conn.execute(
@@ -389,6 +413,7 @@ class InquiryRepository:
 
     def delete_task(self, task_id: str) -> bool:
         """Delete a follow-up task."""
+        _authorize_api_mutation("followup", task_id)
         with get_db() as conn:
             result = conn.execute("DELETE FROM follow_up_tasks WHERE task_id = ?", (task_id,))
             conn.commit()
@@ -408,6 +433,8 @@ class InquiryRepository:
 
     def update_business_config(self, config: BusinessConfig) -> None:
         """Update the business configuration."""
+        from leadlift.auth import authorize
+        authorize("admin", "settings")
         data = config.to_db_dict()
         with get_db() as conn:
             cols = ", ".join(f"{k} = ?" for k in data)
@@ -505,6 +532,7 @@ class InquiryRepository:
 
     def save_draft(self, draft: ResponseDraft, conn=None) -> None:
         """Insert or replace a response draft."""
+        _authorize_api_mutation("draft", draft.draft_id)
         data = draft.to_db_dict()
         cols = ", ".join(data.keys())
         placeholders = ", ".join("?" for _ in data)
@@ -547,6 +575,7 @@ class InquiryRepository:
 
     def update_draft_status(self, draft_id: str, status: str) -> None:
         """Update draft status."""
+        _authorize_api_mutation("draft", draft_id)
         with get_db() as conn:
             conn.execute(
                 "UPDATE response_drafts SET status = ?, updated_at = ? WHERE draft_id = ?",
@@ -556,6 +585,7 @@ class InquiryRepository:
 
     def update_draft_text(self, draft_id: str, new_text: str) -> bool:
         """Update draft text content."""
+        _authorize_api_mutation("draft", draft_id)
         with get_db() as conn:
             result = conn.execute(
                 "UPDATE response_drafts SET draft_text = ?, updated_at = ? WHERE draft_id = ?",
@@ -566,6 +596,7 @@ class InquiryRepository:
 
     def delete_draft(self, draft_id: str) -> bool:
         """Delete a response draft."""
+        _authorize_api_mutation("draft", draft_id)
         with get_db() as conn:
             result = conn.execute("DELETE FROM response_drafts WHERE draft_id = ?", (draft_id,))
             conn.commit()

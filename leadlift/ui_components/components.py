@@ -11,10 +11,9 @@ import streamlit as st
 
 def page_header(title: str, subtitle: str = "") -> None:
     """Render a consistent page header."""
-    st.header(title)
+    st.title(title)
     if subtitle:
-        st.markdown(subtitle)
-    st.markdown("---")
+        st.caption(subtitle)
 
 
 def empty_state(message: str) -> None:
@@ -39,25 +38,18 @@ def warning_banner(message: str) -> None:
 
 def status_badge(status: str) -> str:
     """Return a colored status badge string."""
-    colors = {
-        "New": "🔵",
-        "Contacted": "🟡",
-        "Qualified": "🟢",
-        "Proposal Sent": "🟣",
-        "Won": "✅",
-        "Lost": "❌",
-    }
-    return f"{colors.get(status, '⚪')} {status}"
+    # Keep state identification textual; color/icons are not required to convey meaning.
+    return str(status)
 
 
 def priority_indicator(score: float) -> str:
     """Return a priority indicator string."""
-    if score >= 0.7:
-        return f"🔴 High ({score:.2f})"
-    elif score >= 0.4:
-        return f"🟡 Medium ({score:.2f})"
-    else:
-        return f"🟢 Low ({score:.2f})"
+    bounded = max(0.0, min(1.0, float(score)))
+    if bounded >= 0.7:
+        return f"High priority ({bounded:.2f})"
+    if bounded >= 0.4:
+        return f"Medium priority ({bounded:.2f})"
+    return f"Low priority ({bounded:.2f})"
 
 
 def inquiry_summary_card(
@@ -69,5 +61,5 @@ def inquiry_summary_card(
     priority: float,
 ) -> None:
     """Render a compact inquiry summary card."""
-    st.markdown(f"**{customer_name or 'Unknown'}** — {requested_service or 'No service'}")
+    st.text(f"{customer_name or 'Unknown'} — {requested_service or 'No service'}")
     st.caption(f"Source: {source} | Status: {status} | Priority: {priority:.2f}")

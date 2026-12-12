@@ -243,14 +243,14 @@ class TestSaveIfNotDuplicate:
 class TestMigrations:
     def test_fresh_db(self, temp_db):
         v = get_schema_version()
-        assert v == 4
+        assert v == 7
         conn = _connect_db(temp_db)
         conn.row_factory = sqlcipher3.Row
         idx = conn.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_inquiries_source_message'").fetchone()
         assert idx is not None
         conn.close()
 
-    def test_v1_to_v4(self, temp_db):
+    def test_v1_to_current(self, temp_db):
         import tempfile, os
         from leadlift.config import get_settings
         fd, db_path = tempfile.mkstemp(suffix='.db')
@@ -279,7 +279,7 @@ class TestMigrations:
 
         migrate_db()
         v = get_schema_version()
-        assert v == 4
+        assert v == 7
 
         conn = _connect_db(db_path)
         tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
@@ -334,7 +334,7 @@ class TestMigrations:
 
         migrate_db()
         v = get_schema_version()
-        assert v == 4
+        assert v == 7
 
         conn = _connect_db(db_path)
         cols = [r[1] for r in conn.execute("PRAGMA table_info(inquiries)").fetchall()]
@@ -368,7 +368,7 @@ class TestMigrations:
 
         migrate_db()
         v = get_schema_version()
-        assert v == 4
+        assert v == 7
 
         conn = _connect_db(db_path)
         conn.row_factory = sqlcipher3.Row
@@ -420,7 +420,7 @@ class TestMigrations:
         init_db_with_migrations()
         init_db_with_migrations()
         v = get_schema_version()
-        assert v == 4
+        assert v == 7
 
     def test_null_identifiers(self, temp_db):
         conn = _connect_db(temp_db)
@@ -765,3 +765,23 @@ class TestAdapterAtomicPersistence:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_v5_migration_rolls_back_partial_schema_on_failure(isolated_database):
+    from leadlift.db import get_db, _run_migrations
+    with get_db() as conn:
+        conn.execute("DROP TABLE followup_rules")
+        conn.execute("DROP TABLE audit_events")
+        conn.execute("DROP TABLE saved_views")
+        conn.execute("DROP TABLE communication_templates")
+        conn.execute("DROP TABLE customer_notes")
+        conn.execute("DROP INDEX idx_customers_email")
+        conn.execute("DROP TABLE customers")
+        conn.execute("CREATE VIEW customers AS SELECT 1 AS customer_id")
+        conn.execute("UPDATE schema_version SET version=4 WHERE id=1")
+        conn.commit()
+        with pytest.raises(Exception):
+            _run_migrations(conn)
+        assert conn.execute("SELECT version FROM schema_version WHERE id=1").fetchone()[0] == 4
+        names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+        assert "customer_notes" not in names

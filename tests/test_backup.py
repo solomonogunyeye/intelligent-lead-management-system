@@ -14,7 +14,17 @@ from unittest.mock import patch, MagicMock
 
 import pytest
 
-from leadlift.db import reset_db, init_db_with_migrations, get_settings, create_backup, list_backups
+from leadlift.db import reset_db, init_db_with_migrations, get_settings, create_backup, list_backups, _connect_backup_db
+from leadlift.key_management import get_backup_key,get_db_key
+import sqlcipher3.dbapi2 as sqlcipher
+
+
+def _open_encrypted_backup(path):
+    conn = sqlcipher.connect(str(path))
+    conn.execute('PRAGMA key = "x\'{}\'"'.format(get_backup_key()))
+    conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+    conn.row_factory = sqlcipher.Row
+    return conn
 from leadlift.models import Inquiry, InquirySource
 from leadlift.repository import InquiryRepository
 
@@ -28,8 +38,9 @@ def temp_db():
     settings = get_settings()
     old_path = settings.database_path
     old_backup_dir = settings.backup_dir
+    test_backup_dir = os.path.join(tempfile.gettempdir(), "test_backups_" + os.path.basename(db_path))
     settings.database_path = db_path
-    settings.backup_dir = os.path.join(tempfile.gettempdir(), "test_backups_" + os.path.basename(db_path))
+    settings.backup_dir = test_backup_dir
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
     os.makedirs(settings.backup_dir, exist_ok=True)
 
@@ -80,11 +91,31 @@ def temp_db():
     if os.path.exists(db_path):
         os.unlink(db_path)
     import shutil
-    if os.path.exists(settings.backup_dir):
-        shutil.rmtree(settings.backup_dir, ignore_errors=True)
+    if os.path.exists(test_backup_dir):
+        shutil.rmtree(test_backup_dir, ignore_errors=True)
 
 
 class TestBackup:
+    def test_legacy_database_key_backup_remains_readable_without_modification(self, temp_db):
+        fd, legacy_path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        conn = sqlcipher.connect(legacy_path)
+        conn.execute("PRAGMA key = \"x\'{}\'\"".format(get_db_key()))
+        conn.execute("CREATE TABLE legacy_probe (value TEXT NOT NULL)")
+        conn.execute("INSERT INTO legacy_probe VALUES ('synthetic')")
+        conn.commit()
+        conn.close()
+        before = Path(legacy_path).read_bytes()
+        try:
+            conn = _connect_backup_db(legacy_path)
+            try:
+                assert conn.execute("SELECT value FROM legacy_probe").fetchone()[0] == "synthetic"
+            finally:
+                conn.close()
+            assert Path(legacy_path).read_bytes() == before
+        finally:
+            Path(legacy_path).unlink(missing_ok=True)
+
     def test_successful_backup(self, temp_db):
         result = create_backup()
         assert result["success"] is True
@@ -96,8 +127,8 @@ class TestBackup:
     def test_backup_preserves_records(self, temp_db):
         result = create_backup()
         assert result["success"] is True
-        conn = sqlite3.connect(result["path"])
-        conn.row_factory = sqlite3.Row
+        conn = _open_encrypted_backup(result["path"])
+        conn.row_factory = sqlcipher.Row
         count = conn.execute("SELECT COUNT(*) FROM inquiries").fetchone()[0]
         assert count == 1
         row = conn.execute("SELECT original_text FROM inquiries").fetchone()
@@ -107,8 +138,8 @@ class TestBackup:
     def test_backup_preserves_related_records(self, temp_db):
         result = create_backup()
         assert result["success"] is True
-        conn = sqlite3.connect(result["path"])
-        conn.row_factory = sqlite3.Row
+        conn = _open_encrypted_backup(result["path"])
+        conn.row_factory = sqlcipher.Row
         assert conn.execute("SELECT COUNT(*) FROM response_drafts").fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM status_history").fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM processing_history").fetchone()[0] == 1
@@ -118,7 +149,7 @@ class TestBackup:
     def test_backup_integrity_check(self, temp_db):
         result = create_backup()
         assert result["success"] is True
-        conn = sqlite3.connect(result["path"])
+        conn = _open_encrypted_backup(result["path"])
         integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
         assert integrity == "ok"
         fk = conn.execute("PRAGMA foreign_key_check").fetchall()
@@ -128,10 +159,10 @@ class TestBackup:
     def test_backup_schema_version(self, temp_db):
         result = create_backup()
         assert result["success"] is True
-        conn = sqlite3.connect(result["path"])
-        conn.row_factory = sqlite3.Row
+        conn = _open_encrypted_backup(result["path"])
+        conn.row_factory = sqlcipher.Row
         v = conn.execute("SELECT version FROM schema_version WHERE id=1").fetchone()
-        assert v[0] == 4
+        assert v[0] == 7
         conn.close()
 
     def test_backup_empty_database(self, temp_db):
@@ -144,7 +175,7 @@ class TestBackup:
             conn.commit()
         result = create_backup()
         assert result["success"] is True
-        conn = sqlite3.connect(result["path"])
+        conn = _open_encrypted_backup(result["path"])
         count = conn.execute("SELECT COUNT(*) FROM inquiries").fetchone()[0]
         assert count == 0
         conn.close()
@@ -254,7 +285,7 @@ class TestBackup:
         # Verify integrity check exists in implementation (source inspection)
         import inspect
         from leadlift.db import create_backup
-        src = inspect.getsource(create_backup)
+        src = inspect.getsource(__import__("leadlift.db", fromlist=["_create_backup_locked"])._create_backup_locked)
         assert 'PRAGMA integrity_check' in src
         assert 'integrity_ok' in src
         # Verify normal backup passes
@@ -294,7 +325,7 @@ class TestBackup:
         assert any(r["success"] for r in results)
         # Verify backup is a valid SQLite DB
         if results and results[0]["success"]:
-            conn = sqlite3.connect(results[0]["path"])
+            conn = _open_encrypted_backup(results[0]["path"])
             integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
             assert integrity == "ok"
             conn.close()
@@ -305,22 +336,15 @@ class TestBackup:
         assert result["foreign_keys"] == "ok"
 
     def test_fk_violation_detected(self, temp_db):
-        # Create a separate DB with FK violation (FKs disabled during insert)
+        # Create an encrypted database with FK checks disabled only for this fixture.
         import tempfile, os
         fd, bad_db = tempfile.mkstemp(suffix='.db')
         os.close(fd)
         os.unlink(bad_db)
-        conn = sqlite3.connect(bad_db)
+        init_db_with_migrations(db_path=bad_db)
+        conn = sqlcipher.connect(bad_db)
+        conn.execute('PRAGMA key = "x\'{}\'"'.format(get_db_key()))
         conn.execute("PRAGMA foreign_keys = OFF")
-        conn.commit()  # Ensure PRAGMA takes effect
-        conn.executescript(open('leadlift/schema.sql', encoding='utf-8').read())
-        conn.execute("PRAGMA foreign_keys = OFF")
-        conn.commit()
-        conn.execute("CREATE TABLE IF NOT EXISTS schema_version (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT (datetime('now')))")
-        conn.execute("INSERT INTO schema_version (id, version) VALUES (1, 4)")
-        # Insert inquiry with valid PK
-        conn.execute("INSERT INTO inquiries (inquiry_id, source, original_text, received_at, first_observed_at) VALUES ('inq-1', 'manual', 'test', '2026-01-01', '2026-01-01')")
-        # Insert response_draft with invalid FK (non-existent inquiry) - FKs are off so this succeeds
         conn.execute("INSERT INTO response_drafts (draft_id, inquiry_id, draft_text, generated_by, status) VALUES ('draft-bad', 'nonexistent-inquiry', 'text', 'ai', 'draft')")
         conn.commit()
         conn.close()
@@ -364,37 +388,27 @@ class TestBackup:
                 os.unlink(bad_db)
 
     def test_destination_commit_failure(self, temp_db):
-        # Monkeypatch sqlite3.connect to return a mock that fails on commit
-        import leadlift.db as db_module
-        original_connect = sqlite3.connect
+        # Inject a destination SQLCipher connection that fails on commit.
+        original_connect = sqlcipher.connect
+        call_count = [0]
 
         class FailingConn:
-            def __init__(self, *args, **kwargs):
-                self._conn = original_connect(*args, **kwargs)
-            def backup(self, dest):
-                self._conn.backup(dest)
-            def commit(self):
-                raise sqlite3.OperationalError("Simulated commit failure")
+            def __init__(self, path):
+                self._conn = original_connect(path)
             def execute(self, *args, **kwargs):
                 return self._conn.execute(*args, **kwargs)
+            def backup(self, dest):
+                return self._conn.backup(dest)
+            def commit(self):
+                raise sqlcipher.OperationalError("Simulated commit failure")
             def close(self):
                 self._conn.close()
-            def __enter__(self):
-                return self
-            def __exit__(self, *args):
-                self.close()
-
-        # Patch only the destination connection
-        original_connect_func = sqlite3.connect
-        call_count = [0]
 
         def patched_connect(path):
             call_count[0] += 1
-            if call_count[0] == 2:  # Second call is dest_conn
-                return FailingConn(path)
-            return original_connect_func(path)
+            return FailingConn(path) if call_count[0] == 2 else original_connect(path)
 
-        with patch('leadlift.db.sqlite3.connect', side_effect=patched_connect):
+        with patch('leadlift.db.sqlcipher.connect', side_effect=patched_connect):
             result = create_backup()
             assert result["success"] is False
             assert "error" in result
@@ -432,7 +446,7 @@ class TestBackup:
         original_create = db_module.create_backup
 
         # We can't easily mock the PRAGMA, so verify the code path exists
-        src = __import__('inspect').getsource(db_module.create_backup)
+        src = __import__('inspect').getsource(db_module._create_backup_locked)
         assert 'integrity_ok = integrity_result[0] == "ok"' in src
         assert 'if not integrity_ok or not fk_ok:' in src
         assert 'return {"success": False' in src

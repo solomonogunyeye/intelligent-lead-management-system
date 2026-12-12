@@ -29,6 +29,60 @@ from leadlift.db import init_db_with_migrations
 from tests.test_support import _safe_cleanup_directory
 
 
+class _TestSecretService:
+    """Ephemeral test-only Secret Service-shaped backend; never runtime code."""
+    def __init__(self):
+        self.values = {}
+
+    def get_password(self, service, username):
+        return self.values.get((service, username))
+
+    def set_password(self, service, username, password):
+        self.values[(service, username)] = password
+
+TestKeyringBackend = type("Keyring", (_TestSecretService,), {"__module__": "keyring.backends.SecretService"})
+
+
+@pytest.fixture(autouse=True)
+def test_keyring(monkeypatch, request):
+    # Explicit context-local identity injection for isolated tests only. Tests
+    # of authentication, preflight, and startup security never receive it.
+    backend = TestKeyringBackend()
+    monkeypatch.setattr("leadlift.key_management.keyring.get_keyring", lambda: backend)
+    token = None
+    if request.module.__name__ not in {
+        "tests.test_auth", "tests.test_auth_ui", "tests.test_preflight", "tests.test_run_preflight", "tests.test_api"
+    }:
+        from leadlift import auth
+        from leadlift.preflight import PreflightReport
+        token = auth._TEST_PRINCIPAL_CONTEXT.set("test-admin")
+        # Explicit fixture injection is scoped to this test's monkeypatch and
+        # also applies to worker threads and Streamlit AppTest's script thread.
+        monkeypatch.setattr(auth, "is_authenticated", lambda: True)
+        monkeypatch.setattr(auth, "require_auth", lambda: None)
+        monkeypatch.setattr(auth, "current_user", lambda: "test-admin")
+        monkeypatch.setattr(auth, "login", lambda username, password: True)
+        monkeypatch.setattr("leadlift.preflight.run_preflight", lambda **kwargs: PreflightReport(()))
+        import streamlit as st
+        st.cache_resource.clear()
+    try:
+        yield backend
+    finally:
+        if token is not None:
+            auth._TEST_PRINCIPAL_CONTEXT.reset(token)
+
+
+@pytest.fixture
+def test_principal():
+    """Explicitly inject a test identity for tests that exercise authorization logic."""
+    from leadlift import auth
+    token = auth._TEST_PRINCIPAL_CONTEXT.set("test-admin")
+    try:
+        yield "test-admin"
+    finally:
+        auth._TEST_PRINCIPAL_CONTEXT.reset(token)
+
+
 @pytest.fixture
 def isolated_database(
     monkeypatch: pytest.MonkeyPatch,

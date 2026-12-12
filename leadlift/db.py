@@ -8,6 +8,7 @@ import secrets
 import sqlite3
 import sqlcipher3.dbapi2 as sqlcipher
 import tempfile
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
@@ -18,9 +19,11 @@ from leadlift.key_management import get_db_key, get_secure_backend, is_secure_ba
 import logging
 
 _logger = get_logger("db")
+# Coordinates connection scopes, backups and atomic restore within this process.
+_DATABASE_LIFECYCLE_LOCK = threading.RLock()
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 7
 
 
 # ---------------------------------------------------------------------------
@@ -37,9 +40,9 @@ _CANDIDATE_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "leadlift
 
 _PROTECTED_DB_BASES: tuple[Path, ...] = (
     _CANDIDATE_DB_PATH,
-    Path("C:/Users/OGUNYEYE SOLOMON/Projects/Test/leadlift/data/leadlift.db"),
-    Path("C:/Users/OGUNYEYE SOLOMON/Projects/Test/leadlift_recovery/leadlift/data/leadlift.db"),
-    Path("C:/Temp/LEADLIFT_Forensic_Snapshot_20261107-113130/leadlift/data/leadlift.db"),
+    # Resolve the profile at runtime so the safety policy contains no account name.
+    Path.home() / "Projects/Test/leadlift/data/leadlift.db",
+    Path.home() / "Projects/Test/leadlift_recovery/leadlift/data/leadlift.db",
 )
 
 # Each protected database and all of its sidecars (plaintext backup,
@@ -97,13 +100,24 @@ def _assert_not_protected(db_path: str | Path) -> None:
     its sidecars.
     """
     resolved = _resolve_db_path(db_path)
-    for protected in PROTECTED_PATHS:
-        if resolved == protected:
-            raise RuntimeError(
-                "Destructive database operation blocked: "
-                f"{db_path} resolves to a protected persistent "
-                f"database or sidecar: {protected}"
-            )
+    protected_match = resolved in PROTECTED_PATHS
+    # Protect forensic snapshots with the known LEADLIFT layout without baking
+    # the original host's timestamp or username into source control.
+    if not protected_match:
+        parts = tuple(part.casefold() for part in resolved.parts)
+        protected_leaf_names = {"leadlift.db" + suffix for suffix in _PROTECTED_SUFFIXES}
+        protected_match = any(
+            part.startswith("leadlift_forensic_snapshot_")
+            and parts[index + 1:index + 3] == ("leadlift", "data")
+            and index + 3 < len(parts)
+            and parts[index + 3] in protected_leaf_names
+            for index, part in enumerate(parts)
+        )
+    if protected_match:
+        raise RuntimeError(
+            "Destructive database operation blocked: "
+            f"{db_path} resolves to a protected persistent database or sidecar"
+        )
 
 
 class _DatabaseResetCapability:
@@ -203,11 +217,71 @@ def _connect_db(path) -> sqlite3.Connection:
     """Open an encrypted SQLite database."""
     key = get_db_key()
     conn = sqlcipher.connect(str(path))
-    conn.execute('PRAGMA key = "x\'{}\'"'.format(key))
-    conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+    try:
+        conn.execute('PRAGMA key = "x\'{}\'"'.format(key))
+        conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        os.chmod(path,0o600)
+    except Exception:
+        conn.close()
+        raise
     conn.row_factory = sqlcipher.Row
+    def _audit_actor():
+        try:
+            from leadlift.auth import current_user
+            return current_user() or "system"
+        except Exception:
+            return "system"
+    conn.create_function("leadlift_actor",0,_audit_actor)
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
+
+
+def _connect_backup_db(path) -> sqlite3.Connection:
+    """Open a backup read-only with current or legacy backup encryption key.
+
+    Backups created before the dedicated backup key was introduced used the
+    database key. Only already-present keyring entries are tried; inspecting a
+    backup must never provision or replace either encryption key.
+    """
+    from leadlift.key_management import (
+        BACKUP_KEY_NAME, BACKUP_KEY_SERVICE, KEY_NAME, KEY_SERVICE, get_secure_backend,
+    )
+    backend = get_secure_backend()
+    candidates: list[str] = []
+    for service, name in ((BACKUP_KEY_SERVICE, BACKUP_KEY_NAME), (KEY_SERVICE, KEY_NAME)):
+        try:
+            key = backend.get_password(service, name)
+        except Exception as exc:
+            raise RuntimeError("Backup encryption key state could not be verified") from exc
+        if key is None:
+            continue
+        try:
+            if not isinstance(key, str) or len(bytes.fromhex(key)) != 32:
+                continue
+        except ValueError:
+            continue
+        if key not in candidates:
+            candidates.append(key)
+    if not candidates:
+        raise RuntimeError("No existing key is available to open this backup")
+
+    backup_path = Path(path).resolve()
+    uri = backup_path.as_uri() + "?mode=ro"
+    failures: list[Exception] = []
+    for key in candidates:
+        conn = None
+        try:
+            conn = sqlcipher.connect(uri, uri=True)
+            conn.execute('PRAGMA key = "x\'{}\'"'.format(key))
+            conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+            conn.row_factory = sqlcipher.Row
+            conn.execute("PRAGMA foreign_keys=ON")
+            return conn
+        except Exception as exc:
+            failures.append(exc)
+            if conn is not None:
+                conn.close()
+    raise RuntimeError("Backup could not be opened with an available key") from failures[-1]
 
 
 def _migrate_plaintext_db_if_needed() -> None:
@@ -220,50 +294,126 @@ def _migrate_plaintext_db_if_needed() -> None:
         conn = _connect_db(db_path)
         conn.close()
         return  # Already encrypted; no migration needed.
-    except Exception:
-        pass
-    # Migration is required: this performs destructive file operations.
-    # Validate the path before any deletion or rename.
+    except Exception as encrypted_error:
+        # Never guess that a database is plaintext just because decryption
+        # failed: a wrong/missing key must not trigger a conversion attempt.
+        try:
+            with db_path.open("rb") as header:
+                is_plaintext_sqlite = header.read(16) == b"SQLite format 3\x00"
+        except OSError as exc:
+            raise RuntimeError("Database could not be safely inspected") from exc
+        if not is_plaintext_sqlite:
+            raise RuntimeError("Encrypted database could not be opened with the configured key; refusing migration") from encrypted_error
+
     _assert_not_protected(db_path)
-    encrypted_path = db_path.with_name(db_path.name + ".encrypted")
-    if encrypted_path.exists():
-        encrypted_path.unlink()
-    plain_conn = sqlite3.connect(str(db_path))
-    plain_conn.row_factory = sqlite3.Row
-    enc_conn = sqlcipher.connect(str(encrypted_path))
-    enc_conn.execute('PRAGMA key = "x\'{}\'"'.format(get_db_key()))
-    for statement in plain_conn.iterdump():
-        if statement.strip():
-            enc_conn.execute(statement)
-    enc_conn.commit()
-    verify_conn = _connect_db(encrypted_path)
-    verify_conn.close()
-    plain_conn.close()
-    enc_conn.close()
-    backup_path = db_path.with_name(db_path.name + ".plaintext.bak")
-    if backup_path.exists():
-        backup_path.unlink()
-    db_path.rename(backup_path)
-    encrypted_path.rename(db_path)
+    # Restrict legacy plaintext data before creating or moving copies.
+    try:
+        os.chmod(db_path,0o600)
+    except OSError as exc:
+        raise RuntimeError("Plaintext database permissions could not be secured") from exc
+    # Read-only validation before copying; this path is only for the explicit
+    # legacy plaintext SQLite format. Never overwrite an existing stage/backup.
+    plain_conn = sqlite3.connect(f"file:{db_path.resolve()}?mode=ro", uri=True)
+    try:
+        integrity = plain_conn.execute("PRAGMA integrity_check").fetchone()
+        if not integrity or integrity[0] != "ok":
+            raise RuntimeError("Plaintext database failed integrity check; refusing migration")
+        dump = plain_conn.iterdump()
+        stage_fd, stage_name = tempfile.mkstemp(prefix=f".{db_path.name}.encrypted-", dir=str(db_path.parent))
+        os.close(stage_fd)
+        encrypted_path = Path(stage_name)
+        enc_conn = None
+        try:
+            enc_conn = sqlcipher.connect(str(encrypted_path))
+            enc_conn.execute('PRAGMA key = "x\'{}\'"'.format(get_db_key()))
+            for statement in dump:
+                if statement.strip():
+                    enc_conn.execute(statement)
+            enc_conn.commit()
+            enc_conn.close(); enc_conn = None
+            os.chmod(encrypted_path, 0o600)
+            verify_conn = _connect_db(encrypted_path)
+            try:
+                if verify_conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise RuntimeError("Encrypted migration failed integrity verification")
+            finally:
+                verify_conn.close()
+            backup_path = db_path.with_name(db_path.name + ".plaintext.bak")
+            if backup_path.exists():
+                raise RuntimeError("Plaintext migration backup already exists; refusing to overwrite")
+            os.replace(db_path, backup_path)
+            try:
+                os.replace(encrypted_path, db_path)
+                os.chmod(db_path, 0o600)
+            except Exception:
+                os.replace(backup_path, db_path)
+                raise
+        except Exception:
+            if enc_conn is not None:
+                enc_conn.close()
+            encrypted_path.unlink(missing_ok=True)
+            raise
+    finally:
+        plain_conn.close()
+
+
+def _open_connection() -> sqlite3.Connection:
+    """Private raw connection constructor used only after an auth/system gate."""
+    settings=get_settings()
+    settings.ensure_db_dir()
+    _migrate_plaintext_db_if_needed()
+    return _connect_db(settings.database_path)
+
+
+def _enforce_api_read_only(conn: sqlite3.Connection) -> None:
+    """Make API read/export operation connections SQL read-only as defense in depth."""
+    try:
+        from leadlift.api import _API_PRINCIPAL, _API_OPERATION
+        if _API_PRINCIPAL.get() is not None and _API_OPERATION.get() in {"read", "export"}:
+            conn.execute("PRAGMA query_only = ON")
+    except ImportError:
+        return
 
 
 def get_connection() -> sqlite3.Connection:
-    """Get a connection to the SQLite database."""
-    settings = get_settings()
-    settings.ensure_db_dir()
-    _migrate_plaintext_db_if_needed()
-    conn = _connect_db(settings.database_path)
+    """Open a connection for an authenticated operator."""
+    from leadlift.auth import authorize
+    authorize("database.access","workspace")
+    conn = _open_connection()
+    try:
+        _enforce_api_read_only(conn)
+    except Exception:
+        conn.close()
+        raise
     return conn
 
 
 @contextmanager
+def _database_scope(*, authenticated: bool) -> Iterator[sqlite3.Connection]:
+    if authenticated:
+        from leadlift.auth import authorize
+        authorize("database.access","workspace")
+    with _DATABASE_LIFECYCLE_LOCK:
+        conn=_open_connection()
+        try:
+            _enforce_api_read_only(conn)
+            yield conn
+        finally:
+            conn.close()
+
+
+@contextmanager
 def get_db() -> Iterator[sqlite3.Connection]:
-    """Context manager for database connections."""
-    conn = get_connection()
-    try:
+    """Authenticated DB boundary plus process-local backup/restore coordination."""
+    with _database_scope(authenticated=True) as conn:
         yield conn
-    finally:
-        conn.close()
+
+
+@contextmanager
+def _system_db_scope() -> Iterator[sqlite3.Connection]:
+    """Private bootstrap/migration scope; never used by request handlers."""
+    with _database_scope(authenticated=False) as conn:
+        yield conn
 
 
 def get_schema_version() -> int:
@@ -318,7 +468,7 @@ def init_db(db_path: str | Path | None = None) -> None:
         finally:
             conn.close()
     else:
-        with get_db() as conn:
+        with _system_db_scope() as conn:
             _init_db_schema(conn)
 
 
@@ -337,10 +487,10 @@ def _set_schema_version_on_conn(conn: sqlite3.Connection, version: int) -> None:
         INSERT OR REPLACE INTO schema_version (id, version, updated_at)
         VALUES (1, ?, datetime('now'))
     """, (version,))
-    conn.commit()
 
 
-def _run_migrations(conn: sqlite3.Connection) -> None:
+
+def _apply_migrations(conn: sqlite3.Connection) -> None:
     """Run migrations on an open connection."""
     current_version = _get_schema_version_from_conn(conn)
 
@@ -393,7 +543,93 @@ def _run_migrations(conn: sqlite3.Connection) -> None:
             WHERE source_message_id IS NOT NULL AND source_message_id != ''
         """)
 
+    if current_version < 5:
+        migration_statements = """
+            CREATE TABLE IF NOT EXISTS customers (
+                customer_id TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                email TEXT,
+                phone TEXT,
+                organization TEXT,
+                merged_into TEXT REFERENCES customers(customer_id),
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_customers_email ON customers(email);
+            CREATE TABLE IF NOT EXISTS customer_notes (
+                note_id TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES customers(customer_id),
+                note TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE TABLE IF NOT EXISTS communication_templates (
+                template_id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL,
+                body TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE TABLE IF NOT EXISTS saved_views (
+                view_id TEXT PRIMARY KEY, name TEXT NOT NULL, filters_json TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE TABLE IF NOT EXISTS audit_events (
+                event_id TEXT PRIMARY KEY, action TEXT NOT NULL, entity_type TEXT NOT NULL,
+                entity_id TEXT NOT NULL, details_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE TABLE IF NOT EXISTS followup_rules (
+                rule_id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL,
+                delay_hours INTEGER NOT NULL CHECK(delay_hours BETWEEN 1 AND 8760),
+                active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))
+            );
+        """.split(";")
+        for statement in migration_statements:
+            if statement.strip():
+                conn.execute(statement)
+        inquiry_cols = [row[1] for row in conn.execute("PRAGMA table_info(inquiries)").fetchall()]
+        if "customer_id" not in inquiry_cols:
+            conn.execute("ALTER TABLE inquiries ADD COLUMN customer_id TEXT REFERENCES customers(customer_id)")
+
+    if current_version < 6:
+        conn.execute("""CREATE TABLE IF NOT EXISTS pipeline_stages (
+            status TEXT PRIMARY KEY, position INTEGER NOT NULL UNIQUE,
+            active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS pipeline_transitions (
+            from_status TEXT NOT NULL, to_status TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+            PRIMARY KEY(from_status,to_status)
+        )""")
+        from leadlift.models import InquiryStatus
+        statuses=list(InquiryStatus)
+        for position, stage in enumerate(statuses):
+            conn.execute("INSERT OR IGNORE INTO pipeline_stages(status,position,active) VALUES(?,?,1)", (stage.value,position))
+        for source, targets in InquiryStatus.valid_transitions().items():
+            for target in targets:
+                conn.execute("INSERT OR IGNORE INTO pipeline_transitions(from_status,to_status,enabled) VALUES(?,?,1)",
+                             (source.value,target.value))
+
+    if current_version < 7:
+        audit_cols={row["name"] for row in conn.execute("PRAGMA table_info(audit_events)")}
+        if "actor_id" not in audit_cols:
+            conn.execute("ALTER TABLE audit_events ADD COLUMN actor_id TEXT")
+        conn.execute("DROP TRIGGER IF EXISTS trg_audit_actor")
+        conn.execute("""CREATE TRIGGER trg_audit_actor AFTER INSERT ON audit_events
+            WHEN NEW.actor_id IS NULL BEGIN
+              UPDATE audit_events SET actor_id=leadlift_actor() WHERE event_id=NEW.event_id;
+            END""")
+
     _set_schema_version_on_conn(conn, SCHEMA_VERSION)
+
+
+def _run_migrations(conn: sqlite3.Connection) -> None:
+    """Apply all outstanding schema changes atomically."""
+    if _get_schema_version_from_conn(conn) >= SCHEMA_VERSION:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        _apply_migrations(conn)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
 
 
 def migrate_db(db_path: str | Path | None = None) -> None:
@@ -412,7 +648,7 @@ def migrate_db(db_path: str | Path | None = None) -> None:
         finally:
             conn.close()
     else:
-        with get_db() as conn:
+        with _system_db_scope() as conn:
             _run_migrations(conn)
 
 
@@ -502,8 +738,8 @@ def reset_db(
     init_db_with_migrations(db_path=path)
 
 
-def create_backup() -> dict:
-    """Create a verified backup of the SQLite database.
+def _create_backup_locked() -> dict:
+    """Create a verified backup of the SQLCipher database.
 
     Uses SQLite's online backup API for safe concurrent access.
     Returns a dict with success status, path, integrity results, and any error.
@@ -547,8 +783,9 @@ def create_backup() -> dict:
     dest_conn = None
     try:
         source_conn = _connect_db(db_path)
+        from leadlift.key_management import get_backup_key
         dest_conn = sqlcipher.connect(str(tmp_path))
-        dest_conn.execute('PRAGMA key = "x\'{}\'"'.format(get_db_key()))
+        dest_conn.execute('PRAGMA key = "x\'{}\'"'.format(get_backup_key()))
         source_conn.backup(dest_conn)
         dest_conn.commit()
 
@@ -627,6 +864,14 @@ def create_backup() -> dict:
             dest_conn.close()
 
 
+def create_backup() -> dict:
+    """Create and verify an encrypted backup while serializing local DB access."""
+    from leadlift.auth import authorize
+    authorize("backup","database")
+    with _DATABASE_LIFECYCLE_LOCK:
+        return _create_backup_locked()
+
+
 def _apply_backup_retention(backup_dir: Path, retention: int) -> None:
     """Remove old backups beyond retention limit."""
     if retention <= 0:
@@ -644,7 +889,9 @@ def _apply_backup_retention(backup_dir: Path, retention: int) -> None:
 
 
 def list_backups() -> list:
-    """List available backup files."""
+    """List available backup files for an authenticated operator."""
+    from leadlift.auth import authorize
+    authorize("read","backup")
     settings = get_settings()
     backup_dir = Path(settings.backup_dir)
     if not backup_dir.exists():
@@ -661,9 +908,11 @@ def list_backups() -> list:
             "path": str(b),
             "size_bytes": b.stat().st_size,
         })
+    return result
+
 
 def check_database_health() -> dict:
-    """Perform a read-only health check on the database.
+    """Perform an authenticated read-only health check on the database.
 
     Returns a dict with:
         - status: "healthy", "unhealthy", or "unable_to_check"
@@ -673,6 +922,8 @@ def check_database_health() -> dict:
         - error: error message if unable to check
         - details: additional diagnostic information
     """
+    from leadlift.auth import authorize
+    authorize("read","database")
     settings = get_settings()
     db_path = Path(settings.database_path)
 

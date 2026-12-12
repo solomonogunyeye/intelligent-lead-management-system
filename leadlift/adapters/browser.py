@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 from dataclasses import dataclass
 from enum import Enum
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 
 from bs4 import BeautifulSoup
 
@@ -52,7 +52,7 @@ class BrowserExtractionResult:
     source_metadata: Optional[Dict[str, Any]] = None
     error_message: Optional[str] = None
     warnings: List[str] = None
-    
+
     def __post_init__(self):
         if self.warnings is None:
             self.warnings = []
@@ -93,17 +93,10 @@ CLOUD_METADATA_HOSTS = {
 
 
 def is_private_ip(host: str) -> bool:
-    """Check if a hostname resolves to a private/reserved IP address."""
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        # Not an IP literal, would need DNS resolution to check
-        return False
-    
-    if ip.version == 4:
-        return any(ip in network for network in PRIVATE_IPV4_NETWORKS)
-    else:
-        return any(ip in network for network in PRIVATE_IPV6_NETWORKS)
+    """Fail closed for any non-global/reserved IP literal."""
+    try: ip=ipaddress.ip_address(host.split("%",1)[0])
+    except ValueError: return False
+    return not ip.is_global
 
 
 def is_cloud_metadata_host(host: str) -> bool:
@@ -114,36 +107,64 @@ def is_cloud_metadata_host(host: str) -> bool:
 def validate_url(url: str) -> tuple[bool, Optional[str]]:
     """
     Validate a URL for safe navigation.
-    
+
     Returns (is_valid, error_message).
     """
     try:
         parsed = urlparse(url)
     except Exception as e:
         return False, f"Invalid URL: {e}"
-    
-    # Check scheme
-    if parsed.scheme not in ALLOWED_SCHEMES:
+
+    if len(url)>2048:
+        return False,"URL exceeds the 2048 character limit"
+    # Check scheme and reject credentials, control characters and ambiguous hosts.
+    if parsed.scheme.lower() not in ALLOWED_SCHEMES:
         return False, f"Unsupported URL scheme: {parsed.scheme}. Only http/https allowed."
-    
-    # Check hostname
+    if parsed.username is not None or parsed.password is not None:
+        return False,"URLs containing embedded credentials are not allowed"
     hostname = parsed.hostname
-    if not hostname:
-        return False, "URL missing hostname"
-    
+    if not hostname or any(ord(ch)<33 for ch in hostname):
+        return False, "URL missing or invalid hostname"
+    hostname=hostname.rstrip(".").lower()
+    if hostname in {"localhost","localhost.localdomain"} or hostname.endswith((".localhost",".local",".internal")):
+        return False,"Local and internal hostnames are blocked"
+    try:
+        port=parsed.port
+    except ValueError:
+        return False,"Invalid URL port"
+    if port is not None and port not in (80,443):
+        return False,"Only standard HTTP and HTTPS ports are allowed"
+
     # Check for cloud metadata endpoints
     if is_cloud_metadata_host(hostname):
         return False, f"Access to cloud metadata endpoint blocked: {hostname}"
-    
+
     # Check for private IP addresses in hostname (if it's an IP literal)
     if is_private_ip(hostname):
         return False, f"Access to private IP address blocked: {hostname}"
-    
+
     # Note: For hostnames that aren't IP literals, we can't fully validate
     # without DNS resolution. The browser will resolve at navigation time.
     # We rely on the browser's same-origin policy and network isolation.
-    
+
     return True, None
+
+
+def sanitize_source_html(html: str) -> str:
+    """Remove active/untrusted markup before extracting fields or returning it."""
+    if not isinstance(html,str) or len(html.encode("utf-8",errors="ignore"))>2*1024*1024:
+        return ""
+    soup=BeautifulSoup(html,"lxml")
+    for tag in soup.find_all(["script","style","iframe","noscript","object","embed","applet"]):
+        tag.decompose()
+    for tag in soup.find_all(True):
+        for attr in list(tag.attrs):
+            value=tag.attrs.get(attr)
+            if attr.lower().startswith("on") or attr.lower() in {"srcdoc","formaction"}:
+                del tag.attrs[attr]
+            elif isinstance(value,str) and value.strip().lower().startswith(("javascript:","vbscript:")):
+                del tag.attrs[attr]
+    return soup.decode()
 
 
 def resolve_hostname_to_ips(hostname: str) -> List[str]:
@@ -165,32 +186,31 @@ def is_destination_safe(url: str) -> tuple[bool, Optional[str]]:
     valid, error = validate_url(url)
     if not valid:
         return False, error
-    
+
     parsed = urlparse(url)
     hostname = parsed.hostname
-    
+
     # Resolve hostname to check for private IPs
     ips = resolve_hostname_to_ips(hostname)
+    if not ips:
+        return False,f"Hostname {hostname} could not be safely resolved"
     for ip in ips:
-        if is_private_ip(ip):
-            return False, f"Hostname {hostname} resolves to private IP: {ip}"
-        if is_cloud_metadata_host(ip):
-            return False, f"Hostname {hostname} resolves to cloud metadata endpoint: {ip}"
-    
+        if is_private_ip(ip) or is_cloud_metadata_host(ip):
+            return False, f"Hostname {hostname} resolves to a non-public address"
     return True, None
 
 
 class BrowserAdapter(BaseAdapter):
     """
     Browser-based intake adapter for extracting inquiries from web pages.
-    
+
     Security features:
     - Uploaded HTML parsed with non-executing BeautifulSoup parser
     - Live URL navigation validates schemes, rejects private/loopback IPs
     - Redirect limits enforced
     - Resource cleanup guaranteed even on initialization failures
     """
-    
+
     def __init__(self, settings=None):
         super().__init__(settings)
         self.browser = None
@@ -198,70 +218,90 @@ class BrowserAdapter(BaseAdapter):
         self.page = None
         self._playwright = None
         self._initialized = False
-        
+
     async def __aenter__(self):
-        """Async context manager entry - launches browser with guaranteed cleanup on failure."""
+        """Enter without starting Chromium; local HTML parsing needs no browser."""
+        return self
+
+    async def _ensure_browser(self) -> None:
+        """Start a constrained browser only for live URL navigation."""
+        if self.page:
+            return
         from playwright.async_api import async_playwright
-        
         self._playwright = await async_playwright().start()
         try:
             self.browser = await self._playwright.chromium.launch(headless=True)
-            self.context = await self.browser.new_context(
-                # Disable JavaScript for security when extracting from uploaded HTML
-                # Note: For extract_from_url we may want JS, but we use a separate method
-                java_script_enabled=True,
-            )
+            self.context = await self.browser.new_context(java_script_enabled=False,accept_downloads=False,service_workers="block")
+            await self.context.route("**/*",self._safe_document_route)
             self.page = await self.context.new_page()
+            self._navigation_redirects=0
             self._initialized = True
-            return self
         except Exception:
-            # Clean up on any initialization failure
             await self._cleanup()
             raise
-            
+
+    async def _safe_document_route(self,route) -> None:
+        """Allow only public HTTP(S) top-level documents; block all subresources.
+
+        Every redirect is a new document request and is re-resolved before the
+        browser is allowed to continue. This reduces SSRF/DNS-rebinding exposure
+        but is not a substitute for OS/container egress isolation.
+        """
+        request=route.request
+        if request.resource_type!="document" or request.method!="GET":
+            await route.abort(); return
+        if getattr(request,"redirected_from",None) is not None:
+            self._navigation_redirects=getattr(self,"_navigation_redirects",0)+1
+            if self._navigation_redirects>MAX_REDIRECTS:
+                await route.abort(); return
+        safe,_=await asyncio.to_thread(is_destination_safe,request.url)
+        if not safe:
+            await route.abort(); return
+        await route.continue_()
+
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         """Async context manager exit - closes browser resources."""
         await self._cleanup()
-        
+
     async def _cleanup(self):
         """Clean up browser resources in reverse order."""
         errors = []
-        
+
         if self.page:
             try:
                 await self.page.close()
             except Exception as e:
                 errors.append(f"Page close error: {e}")
             self.page = None
-            
+
         if self.context:
             try:
                 await self.context.close()
             except Exception as e:
                 errors.append(f"Context close error: {e}")
             self.context = None
-            
+
         if self.browser:
             try:
                 await self.browser.close()
             except Exception as e:
                 errors.append(f"Browser close error: {e}")
             self.browser = None
-            
+
         if self._playwright:
             try:
                 await self._playwright.stop()
             except Exception as e:
                 errors.append(f"Playwright stop error: {e}")
             self._playwright = None
-            
+
         self._initialized = False
-        
+
         if errors:
             # Log errors but don't raise - cleanup should be best effort
             import logging
             logging.getLogger(__name__).warning("Browser cleanup errors: %s", "; ".join(errors))
-        
+
     async def extract_from_url(
         self,
         url: str,
@@ -270,24 +310,32 @@ class BrowserAdapter(BaseAdapter):
     ) -> BrowserExtractionResult:
         """
         Navigate to URL and extract inquiry content.
-        
+
         Security controls:
         - Validates URL scheme (http/https only)
         - Rejects private/loopback IPs and cloud metadata endpoints
         - Validates redirect destinations with limit
         - Validates final URL after redirects
-        
+
         Args:
             url: URL to navigate to
             wait_selector: Optional CSS selector to wait for before extracting
             wait_timeout: Timeout in milliseconds for page load
-            
+
         Returns:
             BrowserExtractionResult with extracted inquiry or error info
         """
+        if not isinstance(wait_timeout,int) or not 1000<=wait_timeout<=60000:
+            return BrowserExtractionResult(status=ExtractionStatus.ERROR,error_message="Navigation timeout must be between 1000 and 60000 milliseconds")
+        if wait_selector and (len(wait_selector)>256 or "javascript:" in wait_selector.lower()):
+            return BrowserExtractionResult(status=ExtractionStatus.ERROR,error_message="Invalid selector")
         if not self.page:
-            raise RuntimeError("Browser not initialized. Use async context manager.")
-            
+            try:
+                await self._ensure_browser()
+            except Exception as exc:
+                return BrowserExtractionResult(status=ExtractionStatus.ERROR,
+                    error_message="Isolated browser runtime is unavailable")
+
         # Validate initial URL
         valid, error = validate_url(url)
         if not valid:
@@ -295,7 +343,7 @@ class BrowserAdapter(BaseAdapter):
                 status=ExtractionStatus.ERROR,
                 error_message=f"URL validation failed: {error}",
             )
-        
+
         # Additional DNS-based check for private IPs
         safe, error = is_destination_safe(url)
         if not safe:
@@ -303,10 +351,11 @@ class BrowserAdapter(BaseAdapter):
                 status=ExtractionStatus.ERROR,
                 error_message=f"Destination blocked: {error}",
             )
-        
+
         redirect_count = 0
+        self._navigation_redirects=0
         current_url = url
-        
+
         try:
             # Navigate with redirect tracking
             response = await self.page.goto(
@@ -314,7 +363,7 @@ class BrowserAdapter(BaseAdapter):
                 wait_until="domcontentloaded",
                 timeout=wait_timeout,
             )
-            
+
             # Handle redirects
             while response and response.status >= 300 and response.status < 400:
                 redirect_count += 1
@@ -323,12 +372,12 @@ class BrowserAdapter(BaseAdapter):
                         status=ExtractionStatus.ERROR,
                         error_message=f"Too many redirects ({redirect_count} > {MAX_REDIRECTS})",
                     )
-                
+
                 # Get redirect location
                 location = response.headers.get("location")
                 if not location:
                     break
-                
+
                 # Build absolute URL
                 if location.startswith("http://") or location.startswith("https://"):
                     next_url = location
@@ -339,7 +388,7 @@ class BrowserAdapter(BaseAdapter):
                     parsed = urlparse(current_url)
                     path = parsed.path.rsplit("/", 1)[0]
                     next_url = f"{parsed.scheme}://{parsed.netloc}{path}/{location}"
-                
+
                 # Validate redirect destination
                 valid, error = validate_url(next_url)
                 if not valid:
@@ -347,14 +396,14 @@ class BrowserAdapter(BaseAdapter):
                         status=ExtractionStatus.ERROR,
                         error_message=f"Redirect destination blocked: {error}",
                     )
-                
+
                 safe, error = is_destination_safe(next_url)
                 if not safe:
                     return BrowserExtractionResult(
                         status=ExtractionStatus.ERROR,
                         error_message=f"Redirect destination blocked: {error}",
                     )
-                
+
                 # Follow redirect
                 response = await self.page.goto(
                     next_url,
@@ -362,7 +411,7 @@ class BrowserAdapter(BaseAdapter):
                     timeout=wait_timeout,
                 )
                 current_url = next_url
-            
+
             # Wait for optional selector if provided
             if wait_selector:
                 try:
@@ -370,7 +419,7 @@ class BrowserAdapter(BaseAdapter):
                 except Exception:
                     # Selector not found - continue anyway, could add to warnings
                     pass
-            
+
             # Final URL validation after all redirects
             final_url = self.page.url
             valid, error = validate_url(final_url)
@@ -379,18 +428,18 @@ class BrowserAdapter(BaseAdapter):
                     status=ExtractionStatus.ERROR,
                     error_message=f"Final URL blocked: {error}",
                 )
-            
+
             safe, error = is_destination_safe(final_url)
             if not safe:
                 return BrowserExtractionResult(
                     status=ExtractionStatus.ERROR,
                     error_message=f"Final destination blocked: {error}",
                 )
-            
+
             # Get page content
             html = await self.page.content()
             text = await self.page.inner_text("body")
-            
+
             # Extract source metadata
             source_metadata = {
                 "url": final_url,
@@ -398,10 +447,10 @@ class BrowserAdapter(BaseAdapter):
                 "timestamp": datetime.utcnow().isoformat() + "Z",
                 "redirect_count": redirect_count,
             }
-            
+
             # Extract inquiry from page content
             return self._extract_inquiry_from_text(text, html, source_metadata)
-            
+
         except asyncio.TimeoutError:
             return BrowserExtractionResult(
                 status=ExtractionStatus.ERROR,
@@ -412,7 +461,7 @@ class BrowserAdapter(BaseAdapter):
                 status=ExtractionStatus.ERROR,
                 error_message=f"Browser extraction failed: {str(e)}",
             )
-             
+
     async def extract_from_html(
         self,
         html: str,
@@ -420,20 +469,22 @@ class BrowserAdapter(BaseAdapter):
     ) -> BrowserExtractionResult:
         """
         Extract inquiry from raw HTML content using a NON-EXECUTING HTML parser.
-        
+
         This method uses BeautifulSoup (lxml parser) which does NOT execute:
         - JavaScript (inline, external, event handlers)
         - iframe loading
         - Form submissions
         - Any active content
-        
+
         Args:
             html: Raw HTML content
             base_url: Base URL for resolving relative links (default: file://)
-            
+
         Returns:
             BrowserExtractionResult with extracted inquiry or error info
         """
+        if not isinstance(html,str) or len(html.encode("utf-8",errors="ignore"))>2*1024*1024:
+            return BrowserExtractionResult(status=ExtractionStatus.ERROR,error_message="HTML input exceeds the 2 MiB extraction limit")
         if not html or len(html.strip()) < 20:
             return BrowserExtractionResult(
                 status=ExtractionStatus.INSUFFICIENT,
@@ -442,41 +493,41 @@ class BrowserAdapter(BaseAdapter):
                 source_metadata={"url": base_url},
                 error_message="HTML content too short for extraction",
             )
-        
+
         try:
             # Preserve email addresses enclosed in angle brackets as visible text
             html = re.sub(r'<([^<>]*@[^<>]*)>', r'&lt;\1&gt;', html)
 
             # Parse with BeautifulSoup (lxml parser) - NO JavaScript execution
             soup = BeautifulSoup(html, "lxml")
-            
+
             # Remove script, style, iframe, noscript, and other active elements
             for tag in soup.find_all(["script", "style", "iframe", "noscript", "object", "embed", "applet"]):
                 tag.decompose()
-            
+
             # Remove event handler attributes (onclick, onload, etc.)
             for tag in soup.find_all(True):
                 attrs_to_remove = [attr for attr in tag.attrs if attr.startswith("on")]
                 for attr in attrs_to_remove:
                     del tag.attrs[attr]
-            
+
             # Get clean text
             text = soup.get_text(separator=" ", strip=True)
-            
+
             # Get title
             title_tag = soup.find("title")
             title = title_tag.get_text(strip=True) if title_tag else ""
-            
+
             # Extract source metadata
             source_metadata = {
                 "url": base_url,
                 "title": title,
                 "timestamp": datetime.utcnow().isoformat() + "Z",
             }
-            
+
             # Extract inquiry from cleaned content
             return self._extract_inquiry_from_text(text, html, source_metadata)
-            
+
         except Exception as e:
             return BrowserExtractionResult(
                 status=ExtractionStatus.ERROR,
@@ -523,7 +574,7 @@ class BrowserAdapter(BaseAdapter):
             "budget_stated": None,
             "timeline_stated": None,
         }
-        
+
         # Try to extract email first
         email_patterns = [
             re.compile(r"(?:From|me|I)[:\s]+(?:[<\"]?)([\w.+-]+@[\w.-]+\.\w+)(?:[>\"]?)", re.IGNORECASE),
@@ -534,7 +585,7 @@ class BrowserAdapter(BaseAdapter):
             if m:
                 result["customer_email"] = m.group(1).lower()
                 break
-        
+
         # Name: typically after From:, Contact:, Or:
         name_patterns = [
             re.compile(r"\b(?:From|Contact|Or)\b\s*[:\s]+(.+?)(?:\s*<|<|&lt;)", re.IGNORECASE),
@@ -547,7 +598,7 @@ class BrowserAdapter(BaseAdapter):
                 if len(candidate) >= 2 and len(candidate) <= 100:
                     result["customer_name"] = candidate
                     break
-        
+
         # Organization: usually after Company:, about, or the sender's name
         org_patterns = [
             re.compile(r"(?:Company|Organization|About)\s*[:\s]+(.+?)(?=\s+(?:Phone|Company|Organization|About|Hi|We|Please|Budget|Timeline|Looking)\b|$)", re.IGNORECASE),
@@ -560,7 +611,7 @@ class BrowserAdapter(BaseAdapter):
                 if org and len(org) >= 3:
                     result["organization"] = org
                     break
-        
+
         # Budget
         budget_pat = re.search(r"(?:Budget|Cost|Price|Budget)[:\s]+(?:around\s*)?([\$€£]?\s*(?:\d[\d,]*\d|\d)\s*[\$€£]?(?:/(?:month|year|mo|yr)|per month|per year)?)", text, re.IGNORECASE)
         if budget_pat:
@@ -569,7 +620,7 @@ class BrowserAdapter(BaseAdapter):
             budget_only = re.search(r"(?:Budget|Cost|Price)[:\s]+(?:around\s*)?\$?(\d[\d,]*\d|\d)", text, re.IGNORECASE)
             if budget_only:
                 result["budget_stated"] = f"${budget_only.group(1)}"
-        
+
         # Timeline / duration
         timeline_pat = re.search(r"(?:timeline|duration|timeframe|deadline)[:\s]+around?\s*(\d+\s*[-~]\s*\d+\s*(?:days?|months?|years?|weeks?))", text, re.IGNORECASE)
         if timeline_pat:
@@ -583,7 +634,7 @@ class BrowserAdapter(BaseAdapter):
                 tm2 = re.search(r"(\d+\s*(?:months?|weeks?|years?|days?))", text, re.IGNORECASE)
                 if tm2:
                     result["timeline_stated"] = tm2.group(1).lower()
-        
+
         # Requested service keywords
         service_keywords = [
             ("e-commerce", "E-Commerce"),
@@ -605,14 +656,16 @@ class BrowserAdapter(BaseAdapter):
             if keyword in full_text_lower:
                 result["requested_service"] = normalized
                 break
-        
+
         return result
 
     def _classify_as_inquiry(self, fields: Dict[str, Optional[str]], original_text: str) -> ExtractionStatus:
         """Determine whether content qualifies as an inquiry."""
         if not original_text or not original_text.strip():
             return ExtractionStatus.NO_INQUIRY
-        
+        if len(original_text.strip()) < 15:
+            return ExtractionStatus.INSUFFICIENT
+
         # Check for clearly non-inquiry patterns (spam/newsletter)
         # These have clear indicators that they are NOT inquiries
         if (
@@ -622,7 +675,7 @@ class BrowserAdapter(BaseAdapter):
             or "newsletter@" in original_text.lower()
         ):
             return ExtractionStatus.NO_INQUIRY
-        
+
         # Must mention some business context - keywords
         has_intent = any(
             kw in original_text.lower()
@@ -637,7 +690,7 @@ class BrowserAdapter(BaseAdapter):
         if has_intent and has_concrete_field:
             return ExtractionStatus.SUCCESS
 
-        if has_intent or original_text.strip():
+        if has_intent:
             return ExtractionStatus.INSUFFICIENT
 
         return ExtractionStatus.NO_INQUIRY
@@ -715,31 +768,32 @@ class BrowserAdapter(BaseAdapter):
         html: str,
         source_metadata: Dict[str, Any],
     ) -> BrowserExtractionResult:
-        """Main extraction pipeline: parse text → build inquiry → classify."""
+        """Main extraction pipeline over plain text and sanitized source markup."""
+        html=sanitize_source_html(html)
         if not text or not text.strip():
             return BrowserExtractionResult(
                 status=ExtractionStatus.INSUFFICIENT,
                 error_message="No content to extract from page",
             )
-        
+
         clean_text = self._clean_text(text)
-        
+
         # Parse structured fields from text
         fields = self._parse_inquiry_content(clean_text)
-        
+
         # Extract emails from raw HTML (before tag stripping loses <email> patterns)
         emails_from_html = self._extract_emails_from_html(html)
         if emails_from_html and not fields["customer_email"]:
             fields["customer_email"] = emails_from_html[0]
-        
+
         # Check for extracted phones from HTML (may not be in text)
         phones_from_html = self._extract_phones_from_html(html)
         if phones_from_html and not fields["customer_phone"]:
             fields["customer_phone"] = phones_from_html[0]
-        
+
         # Classify the content
         status = self._classify_as_inquiry(fields, clean_text)
-        
+
         if status == ExtractionStatus.NO_INQUIRY:
             return BrowserExtractionResult(
                 status=ExtractionStatus.NO_INQUIRY,
@@ -749,11 +803,11 @@ class BrowserAdapter(BaseAdapter):
                 source_metadata=source_metadata,
                 error_message="Content does not appear to be an inquiry",
             )
-        
+
         # Determine final status based on sufficiency
         required_fields = ["customer_name", "organization", "requested_service"]
         fields_present = [f for f in required_fields if fields.get(f) is not None]
-        
+
         if not self._has_sufficient_inquiry_info(fields):
             status = ExtractionStatus.INSUFFICIENT
             # If no required fields at all, return None inquiry
@@ -765,7 +819,7 @@ class BrowserAdapter(BaseAdapter):
                     extracted_text=clean_text,
                     source_metadata=source_metadata,
                 )
-        
+
         if status == ExtractionStatus.NO_INQUIRY:
             return BrowserExtractionResult(
                 status=ExtractionStatus.NO_INQUIRY,
@@ -775,17 +829,17 @@ class BrowserAdapter(BaseAdapter):
                 source_metadata=source_metadata,
                 error_message="Content does not appear to be an inquiry",
             )
-        
+
         # Build inquiry
         inquiry = self._build_inquiry(fields, source_metadata)
         inquiry.original_text = clean_text[:10000]
         inquiry.text_fingerprint = self._normalize_for_fingerprint(inquiry)
         inquiry.customer_email = fields["customer_email"]
         inquiry.customer_phone = fields["customer_phone"]
-        
+
         # Identify missing information
         self._identify_missing_info(fields, inquiry)
-        
+
         return BrowserExtractionResult(
             status=status,
             inquiry=inquiry,
@@ -803,7 +857,7 @@ class BrowserIntakeResult:
     extraction_result: Optional[BrowserExtractionResult] = None
     error_message: Optional[str] = None
     warnings: List[str] = None
-    
+
     def __post_init__(self):
         if self.warnings is None:
             self.warnings = []
@@ -812,10 +866,10 @@ class BrowserIntakeResult:
 async def extract_from_file(file_path: str) -> BrowserIntakeResult:
     """
     Extract inquiry from a local HTML file.
-    
+
     Args:
         file_path: Path to HTML file
-        
+
     Returns:
         BrowserIntakeResult with extracted inquiry or error info
     """
@@ -827,12 +881,12 @@ async def extract_from_file(file_path: str) -> BrowserIntakeResult:
             success=False,
             error_message=f"Failed to read file: {e}",
         )
-    
+
     async with BrowserAdapter() as adapter:
         extraction_result = await adapter.extract_from_html(html, base_url=f"file://{file_path}")
-    
+
     return BrowserIntakeResult(
-        success=extraction_result.status in (ExtractionStatus.SUCCESS, ExtractionStatus.INSUFFICIENT),
+        success=extraction_result.status == ExtractionStatus.SUCCESS or (extraction_result.status == ExtractionStatus.INSUFFICIENT and extraction_result.inquiry is not None),
         inquiry=extraction_result.inquiry,
         extraction_result=extraction_result,
         error_message=extraction_result.error_message if extraction_result.status == ExtractionStatus.ERROR else None,
@@ -843,10 +897,10 @@ async def extract_from_file(file_path: str) -> BrowserIntakeResult:
 async def save_confirmed_inquiry(inquiry: Inquiry) -> Inquiry:
     """
     Persist a confirmed inquiry to the database.
-    
+
     Args:
         inquiry: Inquiry model to save
-        
+
     Returns:
         Saved Inquiry with assigned ID
     """

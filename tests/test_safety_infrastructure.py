@@ -192,49 +192,42 @@ class TestSafeCleanupDirectory:
             assert not temp_root.exists()
 
     @pytest.mark.skipif(SKIP_SYMLINK, reason="Symlink creation not supported on this system")
-    def test_cleanup_removes_file_symlink(self):
-        """File symlinks are unlinked as links, not targets."""
+    def test_cleanup_rejects_file_symlink_to_outside_root(self):
+        """Cleanup fails closed for external links and leaves both entries intact."""
         with tempfile.TemporaryDirectory() as tmp:
-            temp_root = Path(tmp)
-            target = temp_root / "target.txt"
+            parent = Path(tmp)
+            temp_root = parent / "owned"
+            temp_root.mkdir()
+            target = parent / "target.txt"
             target.write_text("real content")
             link = temp_root / "link.txt"
             link.symlink_to(target)
-
+            with pytest.raises(RuntimeError, match="outside"):
+                _safe_cleanup_directory(temp_root)
+            assert link.is_symlink() and target.read_text() == "real content"
+            link.unlink()
             _safe_cleanup_directory(temp_root)
-
-            # Symlink is removed
-            assert not link.exists()
-            # Target is NOT removed (it's a real file, but we only unlink the link)
             assert target.exists()
-            assert temp_root.exists()  # temp_root still has target.txt
-            # Clean up the remaining target
-            target.unlink()
-            temp_root.rmdir()
 
     @pytest.mark.skipif(SKIP_SYMLINK, reason="Symlink creation not supported on this system")
-    def test_cleanup_removes_directory_symlink_without_following(self):
-        """Directory symlinks are unlinked as links, targets preserved."""
+    def test_cleanup_rejects_directory_symlink_to_outside_root(self):
+        """Directory links outside the cleanup root are never traversed."""
         with tempfile.TemporaryDirectory() as tmp:
-            temp_root = Path(tmp)
-            target_dir = temp_root / "target_dir"
+            parent = Path(tmp)
+            temp_root = parent / "owned"
+            temp_root.mkdir()
+            target_dir = parent / "target_dir"
             target_dir.mkdir()
             (target_dir / "file.txt").write_text("content")
             link_dir = temp_root / "link_dir"
             link_dir.symlink_to(target_dir)
-
+            with pytest.raises(RuntimeError, match="outside"):
+                _safe_cleanup_directory(temp_root)
+            assert link_dir.is_symlink()
+            assert (target_dir / "file.txt").read_text() == "content"
+            link_dir.unlink()
             _safe_cleanup_directory(temp_root)
-
-            # Symlink is removed
-            assert not link_dir.exists()
-            # Target directory is NOT removed
-            assert target_dir.exists()
             assert (target_dir / "file.txt").exists()
-            assert temp_root.exists()
-            # Clean up
-            (target_dir / "file.txt").unlink()
-            target_dir.rmdir()
-            temp_root.rmdir()
 
     @pytest.mark.skipif(SKIP_SYMLINK, reason="Symlink creation not supported on this system")
     def test_cleanup_removes_dangling_symlink(self):
@@ -363,7 +356,7 @@ class TestResetTestDatabase:
     def test_reset_test_database_rejects_protected_path(self):
         """reset_test_database rejects protected database paths."""
         protected = Path(
-            "C:/Users/OGUNYEYE SOLOMON/Projects/Test/leadlift/data/leadlift.db"
+            Path.home() / "Projects/Test/leadlift/data/leadlift.db"
         )
         temp_root = Path(tempfile.gettempdir())
 
@@ -374,6 +367,14 @@ class TestResetTestDatabase:
             pass
 
         # No orphan capability entries
+        assert len(_ISSUED_RESET_CAPABILITIES) == 0
+
+    def test_reset_test_database_rejects_forensic_snapshot_layout(self):
+        """Protect dated snapshots without encoding machine-specific paths."""
+        snapshot = Path(tempfile.gettempdir()) / "LEADLIFT_Forensic_Snapshot_EXAMPLE" / "leadlift" / "data" / "leadlift.db"
+        temp_root = Path(tempfile.gettempdir())
+        with pytest.raises(RuntimeError, match="protected"):
+            reset_test_database(snapshot, temp_root)
         assert len(_ISSUED_RESET_CAPABILITIES) == 0
 
 

@@ -32,7 +32,7 @@ def clean_db(isolated_database):
     reset_test_database(isolated_database, Path(isolated_database).parent)
 
 
-FIXTURE_DIR = os.path.join(os.path.dirname(__file__), "..", "data")
+FIXTURE_DIR = os.path.join(os.path.dirname(__file__), "fixtures")
 
 
 class TestBrowserAdapter:
@@ -42,11 +42,11 @@ class TestBrowserAdapter:
     async def test_extract_complete_inquiry(self):
         """Test extraction of a complete inquiry with all details."""
         result = await extract_from_file(os.path.join(FIXTURE_DIR, "test_msg_complete.html"))
-        
+
         assert result.success is True
         assert result.extraction_result.status == ExtractionStatus.SUCCESS
         assert result.inquiry is not None
-        
+
         inquiry = result.inquiry
         assert inquiry.customer_name == "Sarah Johnson"
         assert inquiry.customer_email == "sarah@artisanjewelry.com"
@@ -57,16 +57,16 @@ class TestBrowserAdapter:
         assert inquiry.source == InquirySource.BROWSER
         assert inquiry.original_text is not None
         assert len(inquiry.original_text) > 50
-        
+
     @pytest.mark.asyncio
     async def test_extract_inquiry_with_missing_info(self):
         """Test extraction of inquiry with missing information."""
         result = await extract_from_file(os.path.join(FIXTURE_DIR, "test_msg_missing_phone.html"))
-        
+
         assert result.success is True
         assert result.extraction_result.status == ExtractionStatus.SUCCESS
         assert result.inquiry is not None
-        
+
         inquiry = result.inquiry
         assert inquiry.customer_name == "Mike Chen"
         assert inquiry.customer_email == "mike@denverplumbing.com"
@@ -91,10 +91,10 @@ class TestBrowserAdapter:
             </div>
         </body></html>
         """
-        
+
         async with BrowserAdapter() as adapter:
             result = await adapter.extract_from_html(html)
-            
+
         assert result.status == ExtractionStatus.SUCCESS
         assert result.inquiry is not None
         assert result.inquiry.customer_name == "Jane Doe"
@@ -116,10 +116,10 @@ class TestBrowserAdapter:
             </div>
         </body></html>
         """
-        
+
         async with BrowserAdapter() as adapter:
             result = await adapter.extract_from_html(html)
-            
+
         assert result.status == ExtractionStatus.SUCCESS
         assert result.inquiry is not None
         assert result.inquiry.customer_name == "John Smith"
@@ -133,7 +133,7 @@ class TestBrowserAdapter:
     async def test_adapter_non_inquiry_message(self):
         """Test that non-inquiry messages are rejected."""
         result = await extract_from_file(os.path.join(FIXTURE_DIR, "test_msg_non_inquiry.html"))
-        
+
         assert result.success is False
         assert result.extraction_result.status == ExtractionStatus.NO_INQUIRY
         assert result.inquiry is None
@@ -142,7 +142,7 @@ class TestBrowserAdapter:
     async def test_adapter_spam_message(self):
         """Test that spam-like messages are rejected."""
         result = await extract_from_file(os.path.join(FIXTURE_DIR, "test_msg_spam.html"))
-        
+
         assert result.success is False
         assert result.extraction_result.status == ExtractionStatus.NO_INQUIRY
         assert result.inquiry is None
@@ -157,10 +157,10 @@ class TestBrowserAdapter:
             </div>
         </body></html>
         """
-        
+
         async with BrowserAdapter() as adapter:
             result = await adapter.extract_from_html(html)
-            
+
         assert result.status == ExtractionStatus.INSUFFICIENT
         assert result.inquiry is None
 
@@ -168,18 +168,18 @@ class TestBrowserAdapter:
     async def test_duplicate_detection(self, clean_db):
         """Test that duplicate extraction doesn't create duplicate records."""
         fixture_path = os.path.join(FIXTURE_DIR, "test_msg_duplicate.html")
-        
+
         result1 = await extract_from_file(fixture_path)
         assert result1.success is True
-        
+
         # Save the inquiry
         from leadlift.adapters.browser import save_confirmed_inquiry
         saved = await save_confirmed_inquiry(result1.inquiry)
-        
+
         # Second extraction of same content
         result2 = await extract_from_file(fixture_path)
         assert result2.success is True
-        
+
         # Check duplicate detection
         from leadlift.repository import get_repository
         repo = InquiryRepository()
@@ -189,7 +189,7 @@ class TestBrowserAdapter:
             conversation_id=result2.inquiry.source_conversation_id,
             message_id=result2.inquiry.source_message_id,
         )
-        
+
         assert len(duplicates) >= 1
         assert duplicates[0].inquiry_id == saved.inquiry_id
 
@@ -197,16 +197,16 @@ class TestBrowserAdapter:
     async def test_user_cancellation_no_save(self, clean_db):
         """Test that user can cancel without saving."""
         fixture_path = os.path.join(FIXTURE_DIR, "test_msg_duplicate.html")
-        
+
         result = await extract_from_file(fixture_path)
         assert result.success is True
-        
+
         # User cancels - don't call save_confirmed_inquiry
         # Verify nothing was saved
         from leadlift.repository import get_repository
         repo = InquiryRepository()
         all_inquiries = repo.get_all()
-        
+
         # Should not have our inquiry
         found = any(i.customer_email == "repeat@test.com" for i in all_inquiries)
         assert not found
@@ -215,19 +215,19 @@ class TestBrowserAdapter:
     async def test_explicit_confirmation_saves(self, clean_db):
         """Test that explicit confirmation saves the inquiry."""
         fixture_path = os.path.join(FIXTURE_DIR, "test_msg_confirm.html")
-        
+
         result = await extract_from_file(fixture_path)
         assert result.success is True
-        
+
         # User confirms - save the inquiry
         from leadlift.adapters.browser import save_confirmed_inquiry
         saved = await save_confirmed_inquiry(result.inquiry)
-        
+
         # Verify it was saved
         from leadlift.repository import get_repository
         repo = InquiryRepository()
         retrieved = repo.get(saved.inquiry_id)
-        
+
         assert retrieved is not None
         assert retrieved.customer_email == "confirm@test.com"
         assert retrieved.source == InquirySource.BROWSER
@@ -245,10 +245,10 @@ class TestBrowserAdapter:
             </div>
         </body></html>
         """
-        
+
         async with BrowserAdapter() as adapter:
             result = await adapter.extract_from_html(html)
-            
+
         assert result.status == ExtractionStatus.SUCCESS
         assert result.inquiry is not None
         # Original text should be preserved (truncated to 10000 chars)
@@ -258,9 +258,9 @@ class TestBrowserAdapter:
     async def test_missing_service_identified(self):
         """Test that missing service is identified in missing_information."""
         fixture_path = os.path.join(FIXTURE_DIR, "test_msg_incomplete.html")
-        
+
         result = await extract_from_file(fixture_path)
-        
+
         # Should either be insufficient or have missing service
         if result.success:
             missing_fields = [m.field for m in result.inquiry.missing_information]
@@ -277,10 +277,10 @@ class TestBrowserAdapter:
             </div>
         </body></html>
         """
-        
+
         async with BrowserAdapter() as adapter:
             result = await adapter.extract_from_html(html)
-            
+
         assert result.status == ExtractionStatus.SUCCESS
         assert result.inquiry is not None
         # Budget and timeline should be None (not inferred)
@@ -293,9 +293,9 @@ class TestBrowserAdapter:
     async def test_classification_not_confident(self):
         """Test that ambiguous content gets low confidence classification."""
         fixture_path = os.path.join(FIXTURE_DIR, "test_msg_incomplete.html")
-        
+
         result = await extract_from_file(fixture_path)
-        
+
         # Should either be NO_INQUIRY or INSUFFICIENT
         assert result.extraction_result.status in (ExtractionStatus.NO_INQUIRY, ExtractionStatus.INSUFFICIENT)
 
@@ -303,26 +303,26 @@ class TestBrowserAdapter:
     async def test_repeated_extraction_no_duplicates(self, clean_db):
         """Test that repeated extraction of same message doesn't create duplicates."""
         fixture_path = os.path.join(FIXTURE_DIR, "test_msg_duplicate.html")
-        
+
         from leadlift.adapters.browser import save_confirmed_inquiry
-        
+
         # Extract and save first time
         result1 = await extract_from_file(fixture_path)
         await save_confirmed_inquiry(result1.inquiry)
-        
+
         # Extract again
         result2 = await extract_from_file(fixture_path)
         await save_confirmed_inquiry(result2.inquiry)
-        
+
         # Extract third time
         result3 = await extract_from_file(fixture_path)
         await save_confirmed_inquiry(result3.inquiry)
-        
+
         # Should only have one record
         from leadlift.repository import get_repository
         repo = InquiryRepository()
         all_inquiries = repo.get_all()
-        
+
         repeat_count = sum(1 for i in all_inquiries if i.customer_email == "repeat@test.com")
         assert repeat_count == 1
 
@@ -334,21 +334,21 @@ class TestBrowserAdapterEdgeCases:
     async def test_empty_html(self):
         """Test handling of empty HTML."""
         html = "<html><body></body></html>"
-        
+
         async with BrowserAdapter() as adapter:
             result = await adapter.extract_from_html(html)
-            
+
         assert result.status == ExtractionStatus.INSUFFICIENT
 
     @pytest.mark.asyncio
     async def test_malformed_html(self):
         """Test handling of malformed HTML."""
         html = "<html><body><div>Unclosed tags"
-        
+
         async with BrowserAdapter() as adapter:
             # Should not crash
             result = await adapter.extract_from_html(html)
-            
+
         # Should handle gracefully
         assert result.status in (ExtractionStatus.ERROR, ExtractionStatus.INSUFFICIENT)
 
@@ -356,7 +356,7 @@ class TestBrowserAdapterEdgeCases:
     async def test_special_characters(self):
         """Test handling of special characters in content."""
         result = await extract_from_file(os.path.join(FIXTURE_DIR, "test_msg_special.html"))
-        
+
         assert result.success is True
         assert result.extraction_result.status == ExtractionStatus.SUCCESS
         assert result.inquiry is not None
