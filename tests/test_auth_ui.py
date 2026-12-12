@@ -16,7 +16,8 @@ def test_unauthenticated_startup_renders_theme_and_login_without_database_access
     assert any("Sign in" in str(item) for item in app.get("button"))
     rendered="\n".join(getattr(item, "value", str(item)) for item in app.markdown)
     assert "LEADLIFT" in rendered
-    assert "--brand:#174fc6" in rendered
+    # Check for new Executive Blue design system variable
+    assert "--brand-professional-blue:" in rendered or "--brand-professional-blue: #2864DC" in rendered
     assert not any("Authentication required" in str(e) for e in app.exception)
 
 

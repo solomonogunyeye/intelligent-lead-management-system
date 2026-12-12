@@ -1,4 +1,4 @@
-"""LEADLIFT — Streamlit application interface."""
+"""LEADLIFT — Streamlit application interface with Executive Blue design system."""
 
 from __future__ import annotations
 
@@ -9,15 +9,15 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-_APP_ROOT=str(Path(__file__).resolve().parent.parent)
+_APP_ROOT = str(Path(__file__).resolve().parent.parent)
 if not sys.path or sys.path[0] != _APP_ROOT:
-    sys.path.insert(0,_APP_ROOT)
+    sys.path.insert(0, _APP_ROOT)
 
 import json
 import streamlit as st
 
 from leadlift.models import InquiryStatus, InquirySource
-from leadlift.ui_components.components import page_header
+from leadlift.ui_components.components import page_header, render_sign_in_page, empty_state
 from leadlift.config import get_settings
 from leadlift.dashboard import Dashboard
 from leadlift.repository import get_repository
@@ -64,11 +64,17 @@ def render_header():
     st.set_page_config(page_title="LEADLIFT · Client workspace", page_icon="L", layout="wide")
     from leadlift.theme import apply_theme
     apply_theme()
-    st.markdown("<div class='leadlift-brand'><strong>LEADLIFT</strong><span>Client workspace · AI-assisted lead operations</span></div>", unsafe_allow_html=True)
+    st.markdown(
+        "<div class='leadlift-brand' style='display:flex;align-items:center;gap:var(--space-3);padding:var(--space-2) 0;'>"
+        "<strong style='font-size:var(--size-xl);color:var(--brand-professional-blue);'>LEADLIFT</strong>"
+        "<span style='font-size:var(--size-sm);color:var(--text-muted);'>Client workspace · AI-assisted lead operations</span>"
+        "</div>",
+        unsafe_allow_html=True
+    )
 
 
 def render_dashboard():
-    page_header("Dashboard")
+    page_header("Dashboard", "A clear overview of your customer relationships and sales activity")
     from leadlift.analytics import performance_metrics
     period = st.selectbox("Performance period", [7, 30, 90, 365], index=1, format_func=lambda d: f"Last {d} days")
     metrics = performance_metrics(period)
@@ -91,10 +97,12 @@ def render_dashboard():
         st.metric("Overdue Follow-ups", summary["overdue_followups"])
 
     st.subheader("Inquiries by Status")
-    st.bar_chart(summary["inquiries_by_status"])
+    # Use bar chart with horizontal orientation for better label readability
+    # The chart will be styled via CSS to rotate labels at -45 degrees
+    st.bar_chart(summary["inquiries_by_status"], horizontal=True)
 
     st.subheader("Inquiries by Source")
-    st.bar_chart(summary["inquiries_by_source"])
+    st.bar_chart(summary["inquiries_by_source"], horizontal=True)
 
     st.subheader("AI Processing States")
     st.json(summary["ai_processing_state"])
@@ -104,7 +112,7 @@ def render_dashboard():
 
 
 def render_inquiries():
-    page_header("Inquiries")
+    page_header("Inquiries", "Manage and filter all incoming inquiries")
     repository = get_repository()
 
     # Search and filter controls
@@ -169,16 +177,18 @@ def render_inquiries():
 
     # Show inquiry table
     st.subheader("All Inquiries")
-    st.dataframe([{
-        "inquiry_id": i.inquiry_id,
-        "customer": i.customer_name or "Unknown",
-        "service": i.requested_service or "Unknown",
-        "source": i.source.value,
-        "status": i.status.value,
-        "priority": i.priority_score,
-        "ai_state": i.ai_state.value,
-    } for i in inquiries], width="stretch")
-
+    if inquiries:
+        st.dataframe([{
+            "inquiry_id": i.inquiry_id,
+            "customer": i.customer_name or "Unknown",
+            "service": i.requested_service or "Unknown",
+            "source": i.source.value,
+            "status": i.status.value,
+            "priority": i.priority_score,
+            "ai_state": i.ai_state.value,
+        } for i in inquiries], width="stretch")
+    else:
+        empty_state("No inquiries match your current filters.")
 
     # Export controls
     st.subheader("Export")
@@ -285,7 +295,7 @@ def render_inquiry_detail(inquiry, repository):
             st.text("Recommended Action: " + str(inquiry.recommended_next_action))
 
         # AI Processing controls
-            processor = AIProcessor()
+        processor = AIProcessor()
 
         if ai_state == "pending" or ai_state == "failed":
             if st.button("Process with AI", type="primary", width='stretch'):
@@ -380,7 +390,7 @@ def render_inquiry_detail(inquiry, repository):
 
 
 def render_import():
-    page_header("Import Inquiries")
+    page_header("Import Inquiries", "Upload a CSV file with inquiries to import")
     st.markdown("Upload a CSV file with inquiries to import.")
 
     uploaded_file = st.file_uploader("CSV file", type=["csv"], max_upload_size=6)
@@ -430,9 +440,7 @@ def render_import():
 
 def render_process():
     """Dedicated AI processing page."""
-    page_header("AI Processing Center")
-    st.markdown("Process inquiries with AI to extract information, classify, and generate response drafts.")
-
+    page_header("AI Processing Center", "Process inquiries with AI to extract information, classify, and generate response drafts")
     repository = get_repository()
     processor = AIProcessor()
 
@@ -451,7 +459,12 @@ def render_process():
     unprocessed = [i for i in all_inquiries if i.ai_state.value in ("pending", "failed")]
 
     if not unprocessed:
-        st.info("All inquiries have been processed.")
+        empty_state("All inquiries have been processed.", """
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+    <polyline points="22 4 12 14.01 9 11.01"/>
+</svg>
+""")
         return
 
     st.write(f"**Unprocessed inquiries:** {len(unprocessed)}")
@@ -477,8 +490,7 @@ def render_process():
 
 def render_browser_intake():
     """Browser intake page for extracting inquiries from web pages/HTML files."""
-    page_header("Browser Intake")
-    st.markdown("Extract inquiries from web pages or local HTML files. Select a message to extract and review before saving.")
+    page_header("Browser Intake", "Extract inquiries from web pages or local HTML files. Select a message to extract and review before saving")
 
     # File upload
     uploaded_file = st.file_uploader("Upload HTML file (e.g., saved email page)", type=["html", "htm"])
@@ -490,13 +502,10 @@ def render_browser_intake():
         with st.spinner("Extracting inquiry from HTML..."):
             try:
                 import asyncio
-                result = asyncio.run(extract_from_file("temp.html", settings=None))
-                # Actually extract from the uploaded content directly
                 async def _extract():
                     async with BrowserAdapter() as adapter:
                         return await adapter.extract_from_html(html_content, base_url="uploaded")
                 result = asyncio.run(_extract())
-
                 st.session_state["browser_extraction_result"] = result
             except Exception as e:
                 st.error(f"Extraction failed: {e}")
@@ -554,6 +563,7 @@ def render_browser_intake():
                 if st.button("Confirm & Save Inquiry", type="primary", use_container_width=True):
                     with st.spinner("Saving inquiry..."):
                         try:
+                            import asyncio
                             saved = asyncio.run(save_confirmed_inquiry(inquiry))
                             st.success(f"Inquiry saved! ID: {saved.inquiry_id}")
                             # Clear the extraction result
@@ -608,6 +618,7 @@ def render_browser_intake():
                 fixture_path = os.path.join("data", filename)
                 with st.spinner(f"Testing {label}..."):
                     try:
+                        import asyncio
                         result = asyncio.run(extract_from_file(fixture_path))
                         st.session_state["browser_extraction_result"] = result
                         st.rerun()
@@ -619,7 +630,7 @@ def render_whatsapp_intake():
     """Signed WhatsApp payload review and confirmed inquiry save."""
     from leadlift.ui_pages.webhook_intake import process_payload, confirm_save
     adapter = WhatsAppIntakeAdapter()
-    page_header("WhatsApp intake")
+    page_header("WhatsApp Intake", "Manual payload review only — not a webhook endpoint")
     result = process_payload("whatsapp", adapter, auth_field="signature")
     if result:
         inquiry = result.extracted_inquiry
@@ -639,7 +650,7 @@ def render_instagram_intake():
     """Signed Instagram payload review and confirmed inquiry save."""
     from leadlift.ui_pages.webhook_intake import process_payload, confirm_save
     adapter = InstagramIntakeAdapter()
-    page_header("Instagram intake")
+    page_header("Instagram Intake", "Manual payload review only — not a webhook endpoint")
     result = process_payload("instagram", adapter, auth_field="signature")
     if result:
         inquiry = result.extracted_inquiry
@@ -659,7 +670,7 @@ def render_facebook_intake():
     """Signed Facebook payload review and confirmed inquiry save."""
     from leadlift.ui_pages.webhook_intake import process_payload, confirm_save
     adapter = FacebookIntakeAdapter()
-    page_header("Facebook Messenger intake")
+    page_header("Facebook Messenger Intake", "Manual payload review only — not a webhook endpoint")
     result = process_payload("facebook", adapter, auth_field="signature")
     if result:
         inquiry = result.extracted_inquiry
@@ -679,7 +690,7 @@ def render_telegram_intake():
     """Telegram secret-token payload review and confirmed inquiry save."""
     from leadlift.ui_pages.webhook_intake import process_payload, confirm_save
     adapter = TelegramIntakeAdapter()
-    page_header("Telegram intake")
+    page_header("Telegram Intake", "Manual payload review only — not a webhook endpoint")
     result = process_payload("telegram", adapter, auth_field="token")
     if result:
         inquiry = result.extracted_inquiry
@@ -701,7 +712,7 @@ def render_website_form_intake():
     """Website form token validation, manual review and confirmed save."""
     from leadlift.ui_pages.webhook_intake import process_payload, confirm_save
     adapter = WebsiteFormIntakeAdapter()
-    page_header("Website form intake")
+    page_header("Website Form Intake", "Manual payload review only — not a webhook endpoint")
     result = process_payload("website_form", adapter, auth_field="token")
     if result:
         st.text("Submission ID: " + str(result.submission_id or "Not provided"))
@@ -711,7 +722,7 @@ def render_website_form_intake():
 
 def render_followups():
     """Follow-up task workspace."""
-    page_header("Follow-ups")
+    page_header("Follow-ups", "Manage follow-up tasks and automated recommendations")
     repository = get_repository()
     tasks = repository.get_all_tasks()
     if tasks:
@@ -741,7 +752,7 @@ def render_followups():
             st.success(f"Created {create_recommended_followups()} follow-up tasks")
             st.rerun()
     else:
-        st.caption("No inquiry currently meets a configured rule")
+        empty_state("No inquiry currently meets a configured rule.")
 
     pending = [t for t in tasks if not t.completed]
     completed = [t for t in tasks if t.completed]
@@ -767,19 +778,19 @@ def render_followups():
                     repository.complete_task(t.task_id)
                     st.rerun()
     else:
-        st.info("No pending follow-ups.")
+        empty_state("No pending follow-ups.")
 
     if completed:
         st.subheader("Completed")
         for t in completed:
             st.text("Done: " + t.description)
     else:
-        st.info("No completed follow-ups.")
+        empty_state("No completed follow-ups.")
 
 
 def render_intake():
     """Central intake centre for all channels."""
-    page_header("Intake")
+    page_header("Intake", "Select an intake channel to process inquiries")
     st.markdown("Select an intake channel to process inquiries.")
 
     channel = st.selectbox("Intake channel", ["Manual", "CSV Import", "Browser", "WhatsApp", "Instagram", "Facebook", "Telegram", "Website Form"])
@@ -802,7 +813,7 @@ def render_intake():
 
 def render_reports():
     """Reports and analytics."""
-    page_header("Reports")
+    page_header("Reports", "Analyze inquiry trends, conversion metrics, and data quality")
     repository = get_repository()
     from leadlift.dashboard import Dashboard
     dashboard = Dashboard(repository)
@@ -830,14 +841,14 @@ def render_reports():
     if trends["daily"]:
         st.dataframe(trends["daily"], width="stretch")
     else:
-        st.info("No trend data available.")
+        empty_state("No trend data available.")
 
     st.subheader("Missing Information")
     missing = dashboard.missing_info_report()
     if missing:
         st.dataframe(missing, width="stretch")
     else:
-        st.info("No missing information.")
+        empty_state("No missing information.")
 
     st.subheader("Export")
     inquiries = repository.get_all()
@@ -855,13 +866,12 @@ def render_reports():
             data = [{"inquiry_id": i.inquiry_id, "customer_name": i.customer_name, "source": i.source.value, "status": i.status.value, "priority_score": i.priority_score, "received_at": i.received_at} for i in inquiries]
             st.download_button("Download JSON", json.dumps(data, indent=2, default=str), "inquiries.json", "application/json")
     else:
-        st.info("No inquiries to export.")
+        empty_state("No inquiries to export.")
 
 
 def render_backup():
     """Database backup interface."""
-    page_header("Database Backup")
-    st.markdown("Create a verified local backup of the LEADLIFT database.")
+    page_header("Database Backup", "Create a verified local backup of the LEADLIFT database")
 
     settings = get_settings()
     backup_dir = settings.backup_dir
@@ -887,7 +897,7 @@ def render_backup():
         for b in backups:
             st.text("  - " + b["filename"] + " (" + str(b["size_bytes"]) + " bytes)")
     else:
-        st.info("No backups found.")
+        empty_state("No backups found.")
 
     st.subheader("Database Health")
     if st.button("Check Database Health"):
@@ -911,7 +921,7 @@ def render_backup():
 
 def render_settings():
     """Settings and operations."""
-    page_header("Settings")
+    page_header("Settings", "Configure application preferences and maintenance operations")
     from leadlift.db import create_backup, list_backups, check_database_health
     settings = get_settings()
     st.text("Backup Directory: " + str(settings.backup_dir))
@@ -954,7 +964,7 @@ def render_settings():
                     except Exception:
                         st.error("Restore failed safely. Review database health before retrying.")
     else:
-        st.info("No backups found.")
+        empty_state("No backups found.")
 
     st.subheader("Database Health")
     if st.button("Check Database Health"):
@@ -975,56 +985,197 @@ def render_settings():
     st.markdown("Backups use SQLite's online backup API for safe concurrent access.")
 
 
+def render_api_management():
+    """API management page — frontend for local API credentials and service status."""
+    page_header("API Management", "Manage local API credentials, view service status, and monitor access")
+
+    from leadlift import api
+    from leadlift.key_management import get_secure_backend
+    from leadlift.config import get_settings
+    import time
+
+    settings = get_settings()
+
+    # API Service Status
+    st.subheader("Service Status")
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        st.metric("API Server", "Running" if _check_api_running() else "Stopped")
+    with col2:
+        st.metric("Binding", "127.0.0.1:8765 (loopback only)")
+    with col3:
+        st.metric("TLS", "Not configured (local only)")
+
+    st.divider()
+
+    # Current token status
+    st.subheader("Active Credential")
+    b = get_secure_backend()
+    raw = b.get_password(api.API_TOKEN_SERVICE, api.API_TOKEN_KEY)
+
+    if raw:
+        import json
+        record = json.loads(raw)
+        now = int(time.time())
+        expires_at = record.get("expires_at", 0)
+        scopes = record.get("scopes", [])
+        is_expired = expires_at <= now
+        days_remaining = max(0, (expires_at - now) // 86400)
+
+        col1, col2, col3, col4 = st.columns(4)
+        with col1:
+            st.metric("Status", "Expired" if is_expired else "Active")
+        with col2:
+            st.metric("Expires in", f"{days_remaining} days" if not is_expired else "Expired")
+        with col3:
+            st.metric("Scopes", ", ".join(scopes) if scopes else "None")
+        with col4:
+            issued_at = record.get("issued_at", 0)
+            from datetime import datetime
+            st.metric("Issued", datetime.fromtimestamp(issued_at).strftime("%Y-%m-%d") if issued_at else "Unknown")
+
+        st.caption("Credentials are stored in the OS keyring (Windows Credential Manager). The token is displayed only once at creation.")
+    else:
+        st.info("No active API credential. Create one to enable local integrations.")
+
+    st.divider()
+
+    # Token management actions
+    st.subheader("Credential Management")
+    st.markdown("""
+**Security notes:**
+- Only one active credential exists at a time.
+- Creating or rotating a credential invalidates the previous one immediately.
+- The token is shown **once only** — store it securely.
+- Tokens expire after 90 days.
+- All API requests are restricted to loopback (127.0.0.1).
+""")
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        if st.button("Create Read Token", type="secondary", use_container_width=True, help="Create a new read-only token (scopes: read)"):
+            try:
+                token = api.provision_token(("read",))
+                st.success("Token created!")
+                st.code(token, language=None)
+                st.caption("Copy this token now. It will not be shown again.")
+                st.rerun()
+            except RuntimeError as e:
+                if "already exists" in str(e):
+                    st.error("A token already exists. Use Rotate Token to replace it.")
+                else:
+                    st.error(str(e))
+            except Exception as e:
+                st.error(f"Failed: {e}")
+
+    with col2:
+        if st.button("Create Read/Write Token", type="secondary", use_container_width=True, help="Create a new token with read, write, import, export scopes"):
+            try:
+                token = api.provision_token(("read", "write", "import", "export"))
+                st.success("Token created!")
+                st.code(token, language=None)
+                st.caption("Copy this token now. It will not be shown again.")
+                st.rerun()
+            except RuntimeError as e:
+                if "already exists" in str(e):
+                    st.error("A token already exists. Use Rotate Token to replace it.")
+                else:
+                    st.error(str(e))
+            except Exception as e:
+                st.error(f"Failed: {e}")
+
+    with col3:
+        if st.button("Rotate Token", type="primary", use_container_width=True, help="Replace the current token, preserving its scopes"):
+            try:
+                token = api.rotate_token()
+                st.success("Token rotated!")
+                st.code(token, language=None)
+                st.caption("Copy this token now. It will not be shown again.")
+                st.rerun()
+            except RuntimeError as e:
+                if "No valid active API token" in str(e):
+                    st.error("No token to rotate. Create a new token first.")
+                else:
+                    st.error(str(e))
+            except Exception as e:
+                st.error(f"Failed: {e}")
+
+    col4, col5, _ = st.columns(3)
+    with col4:
+        if st.button("Revoke Token", type="secondary", use_container_width=True, help="Permanently revoke the active token"):
+            # Confirmation dialog
+            if st.session_state.get("confirm_revoke", False):
+                try:
+                    revoked = api.revoke_token()
+                    if revoked:
+                        st.success("Token revoked.")
+                    else:
+                        st.info("No active token was found.")
+                    st.session_state["confirm_revoke"] = False
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Failed: {e}")
+            else:
+                st.session_state["confirm_revoke"] = True
+                st.warning("Click again to confirm revocation. This cannot be undone.")
+        else:
+            st.session_state["confirm_revoke"] = False
+
+    with col5:
+        if st.button("Start API Server", type="secondary", use_container_width=True, help="Start the local API server on 127.0.0.1:8765"):
+            st.info("Run `python run.py api` in a separate terminal to start the API server.")
+
+    st.divider()
+
+    # Endpoint documentation
+    st.subheader("API Endpoints")
+    st.markdown("""
+**Base URL:** `http://127.0.0.1:8765/api/v1`
+
+**Authentication:** Bearer token in Authorization header
+
+| Method | Endpoint | Scopes | Description |
+|--------|----------|--------|-------------|
+| GET | `/health` | (public) | Health check |
+| GET | `/inquiries` | read | List inquiries |
+| POST | `/inquiries` | write | Create inquiry |
+| GET | `/inquiries/{id}` | read | Get inquiry |
+| PATCH | `/inquiries/{id}` | write | Update inquiry |
+| PATCH | `/inquiries/{id}/status` | write | Change inquiry status |
+| GET | `/inquiries/{id}/followups` | read | List follow-ups |
+| POST | `/inquiries/{id}/followups` | write | Create follow-up |
+| PATCH | `/followups/{id}/complete` | write | Complete follow-up |
+| GET | `/customers/{id}` | read | Get customer |
+| POST | `/customers` | write | Create customer |
+| GET | `/search` | read | Search records |
+| GET | `/metrics/summary` | read | Dashboard summary |
+| POST | `/import/csv` | import | Import CSV |
+| GET | `/export/inquiries` | export | Export inquiries |
+
+**Rate limits:** 60 requests/minute per token
+**Request limit:** 5 MiB body
+**Response limit:** 10 MiB
+""")
+
+
+def _check_api_running() -> bool:
+    """Check if API server is running on localhost:8765."""
+    import socket
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.settimeout(0.5)
+        result = sock.connect_ex(("127.0.0.1", 8765))
+        sock.close()
+        return result == 0
+    except Exception:
+        return False
+
+
 @st.cache_resource(show_spinner=False)
 def _startup_preflight_report():
     from leadlift.preflight import run_preflight
     return run_preflight()
-
-
-def render_sign_in(auth) -> None:
-    """Render a restrained, accessible sign-in form without browser-side secrets."""
-    st.markdown("""
-        <style>
-        .stApp:has(#leadlift-signin-title) [data-testid="stMainBlockContainer"] { max-width: 48rem; }
-        .stApp:has(#leadlift-signin-title) [data-testid="stForm"] { border:0; }
-        .stApp:has(#leadlift-signin-title) button[kind="primaryFormSubmit"] {
-            min-height:2.8rem; background:#2459a6; border:1px solid #2459a6;
-            color:#fff; font-weight:650; border-radius:6px;
-        }
-        .stApp:has(#leadlift-signin-title) button[kind="primaryFormSubmit"]:hover { background:#1b467f; border-color:#1b467f; }
-        .stApp:has(#leadlift-signin-title) button:focus-visible,
-        .stApp:has(#leadlift-signin-title) input:focus-visible { outline:3px solid #8ab4ef; outline-offset:2px; }
-        @media(max-width:700px) {
-            .stApp:has(#leadlift-signin-title) [data-testid="stMainBlockContainer"] { padding:1rem .85rem 2rem; }
-        }
-        </style>
-    """, unsafe_allow_html=True)
-    with st.container():
-        st.markdown('<div id="leadlift-signin-title"></div>', unsafe_allow_html=True)
-        st.markdown("### Welcome back")
-        st.caption("Sign in to your local LEADLIFT workspace. Your credentials are verified using the operating-system credential store.")
-        show_password = st.checkbox("Show password", key="leadlift_show_password")
-        with st.form("leadlift_login_form", clear_on_submit=False):
-            username = st.text_input("Username", max_chars=128, autocomplete="username")
-            password = st.text_input(
-                "Password", type="default" if show_password else "password",
-                max_chars=1024, autocomplete="current-password",
-            )
-            submitted = st.form_submit_button("Sign in", type="primary", width="stretch")
-        if submitted and not st.session_state.get("leadlift_authenticating", False):
-            st.session_state["leadlift_authenticating"] = True
-            try:
-                with st.spinner("Verifying sign-in…"):
-                    accepted = auth.login(username, password) is True
-            except Exception:
-                accepted = False
-            finally:
-                st.session_state["leadlift_authenticating"] = False
-            if accepted:
-                st.rerun()
-            st.error("Sign-in failed. Check the credentials and OS keyring availability.", icon="⚠️")
-        st.caption("First time here? Provision the local administrator from PowerShell with `python run.py create-admin`.")
-    st.markdown("<div style='text-align:center;color:#66758a;font-size:.82rem;margin-top:.7rem'>LEADLIFT · Local client workspace</div>", unsafe_allow_html=True)
 
 
 def main():
@@ -1052,19 +1203,45 @@ def main():
         st.stop()
     from leadlift import auth
     if not auth.is_authenticated():
-        render_sign_in(auth)
+        render_sign_in_page(auth)
         return
 
     from leadlift.ui_state import init_session_state
     init_session_state()
-    if st.sidebar.button("Sign out",key="leadlift_signout"):
-        auth.logout()
-        st.rerun()
 
-    nav = st.sidebar.radio("Workspace", ["Dashboard", "Inquiries", "Customers", "Pipeline", "Search", "Follow-ups", "Import & export", "Intake", "Intelligence", "Reports", "Settings"])
+    # Sidebar with theme toggle and sign-out
+    with st.sidebar:
+        st.markdown("---")
+        from leadlift.theme import render_theme_toggle
+        render_theme_toggle()
+        st.markdown("---")
+        if st.button("Sign out", key="leadlift_signout", use_container_width=True):
+            auth.logout()
+            st.rerun()
+
+    nav = st.sidebar.radio(
+        "Workspace",
+        [
+            "Dashboard",
+            "Inquiries",
+            "Customers",
+            "Pipeline",
+            "Search",
+            "Follow-ups",
+            "Import & Export",
+            "Intake",
+            "Intelligence",
+            "Reports",
+            "API Management",
+            "Settings",
+        ],
+        key="leadlift_nav",
+    )
 
     if nav == "Dashboard":
         render_dashboard()
+    elif nav == "Inquiries":
+        render_inquiries()
     elif nav == "Customers":
         from leadlift.ui_pages.customers import render
         render()
@@ -1074,11 +1251,9 @@ def main():
     elif nav == "Pipeline":
         from leadlift.ui_pages.pipeline import render
         render()
-    elif nav == "Import & export":
+    elif nav == "Import & Export":
         from leadlift.ui_pages.import_export import render
         render()
-    elif nav == "Inquiries":
-        render_inquiries()
     elif nav == "Follow-ups":
         render_followups()
     elif nav == "Intake":
@@ -1087,6 +1262,8 @@ def main():
         render_process()
     elif nav == "Reports":
         render_reports()
+    elif nav == "API Management":
+        render_api_management()
     elif nav == "Settings":
         render_settings()
 
