@@ -127,71 +127,126 @@ def inquiry_summary_card(
 
 
 def render_sign_in_page(auth) -> None:
-    """Render the redesigned professional sign-in page using st.form for proper button placement."""
-    theme_mode = st.session_state.get("leadlift_theme", "light")
-    is_dark = theme_mode == "dark"
+    """Render the redesigned professional sign-in page with viewport-centered form."""
+
+    # JavaScript to apply login page layout - using components.html for reliable execution
+    import streamlit.components.v1 as components
+    components.html("""
+<script>
+(function() {
+    function applyLoginLayout() {
+        const forms = window.parent.document.querySelectorAll('.stForm');
+        let found = false;
+        forms.forEach(function(form) {
+            if (form.querySelector('input[autocomplete="username"]')) {
+                found = true;
+                // Add class to .stApp for CSS targeting
+                const stApp = window.parent.document.querySelector('.stApp');
+                if (stApp) {
+                    stApp.classList.add('leadlift-login-page');
+                }
+                
+                // Hide sidebar and header
+                const sidebar = window.parent.document.querySelector('[data-testid="stSidebar"]');
+                if (sidebar) sidebar.style.display = 'none';
+                const header = window.parent.document.querySelector('[data-testid="stHeader"]');
+                if (header) header.style.display = 'none';
+                const mainBlock = window.parent.document.querySelector('[data-testid="stMainBlockContainer"]');
+                if (mainBlock) {
+                    mainBlock.style.maxWidth = '100%';
+                    mainBlock.style.padding = '0';
+                }
+                const main = window.parent.document.querySelector('.main');
+                if (main) {
+                    main.style.padding = '0';
+                    main.style.maxWidth = '100%';
+                }
+                const appFirstDiv = window.parent.document.querySelector('.stApp > div:first-child');
+                if (appFirstDiv) appFirstDiv.style.padding = '0';
+                
+                // Hide external checkbox
+                const extCheckbox = window.parent.document.querySelector('.stCheckbox[data-testid="stCheckbox-leadlift_show_password"]');
+                if (extCheckbox) extCheckbox.style.display = 'none';
+            }
+        });
+        return found;
+    }
+    
+    // Run immediately and retry until found
+    function retryApply() {
+        if (!applyLoginLayout()) {
+            setTimeout(retryApply, 100);
+        }
+    }
+    
+    // Run immediately and retry
+    retryApply();
+    // Also run on DOMContentLoaded
+    document.addEventListener('DOMContentLoaded', function() {
+        retryApply();
+    });
+    // Watch for dynamic changes
+    const observer = new MutationObserver(function() {
+        retryApply();
+    });
+    observer.observe(window.parent.document.body, { childList: true, subtree: true });
+})();
+
+function togglePasswordVisibility() {
+    const checkbox = window.parent.document.getElementById('leadlift_show_password_custom');
+    const passwordInput = window.parent.document.querySelector('input[key="leadlift_password_input"]');
+    if (passwordInput) {
+        passwordInput.type = checkbox.checked ? 'text' : 'password';
+    }
+}
+</script>
+""", height=0, width=0)
 
     st.markdown("""
 <style>
-/* Sign-in page specific styles */
-.stApp:has(#leadlift-signin-root) [data-testid="stMainBlockContainer"] {
+/* Center the block-container when login page class is present */
+.stApp.leadlift-login-page .block-container {
+    min-height: 100vh !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+    align-items: center !important;
+    padding: var(--space-4) !important;
+    box-sizing: border-box !important;
     max-width: 100% !important;
     padding: 0 !important;
 }
 
-.stApp:has(#leadlift-signin-root) [data-testid="stSidebar"] {
+/* Hide sidebar and header on login page */
+.stApp.leadlift-login-page [data-testid="stSidebar"] {
     display: none !important;
 }
-
-.stApp:has(#leadlift-signin-root) [data-testid="stHeader"] {
+.stApp.leadlift-login-page [data-testid="stHeader"] {
     display: none !important;
 }
-
-/* Aggressively remove all padding for login page */
-.stApp:has(#leadlift-signin-root) .main {
+.stApp.leadlift-login-page .main {
     padding: 0 !important;
     max-width: 100% !important;
 }
-
-.stApp:has(#leadlift-signin-root) .block-container {
-    padding: 0 !important;
-    max-width: 100% !important;
-}
-
-.stApp:has(#leadlift-signin-root) .stApp > div:first-child {
+.stApp.leadlift-login-page .stApp > div:first-child {
     padding: 0 !important;
 }
 
-/* Sign-in page layout - flex column to push form to top */
-.leadlift-signin-page {
-    min-height: 100vh;
-    background: var(--surface-app-bg);
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: flex-start;
-    padding-top: 10vh;
-    padding-bottom: var(--space-8);
-    padding-left: var(--space-4);
-    padding-right: var(--space-4);
-}
-
-/* Style the stForm as the card */
-.stApp:has(#leadlift-signin-root) .stForm {
+/* Sign-in page styles for form with username input */
+.stForm:has(input[autocomplete="username"]) {
     width: 100%;
     max-width: 440px;
     background: var(--surface-primary);
     border: 1px solid var(--card-border);
     border-radius: var(--radius-2xl);
-    padding: var(--space-8);
+    padding: var(--space-6);
     box-shadow: var(--shadow-lg);
-    margin-top: 0;
+    margin: 0;
     flex-shrink: 0;
 }
 
 /* Style form submit button */
-.stApp:has(#leadlift-signin-root) .stForm button[data-testid="stBaseButton-primary"] {
+.stForm:has(input[autocomplete="username"]) button[data-testid="stBaseButton-primaryFormSubmit"] {
     width: 100%;
     height: 44px !important;
     font-size: var(--size-md) !important;
@@ -200,21 +255,21 @@ def render_sign_in_page(auth) -> None:
     background: var(--btn-primary-bg) !important;
     color: var(--btn-primary-text) !important;
     border: 1px solid var(--btn-primary-bg) !important;
-    margin-top: var(--space-2) !important;
+    margin-top: var(--space-3) !important;
     transition: background-color var(--transition-fast), border-color var(--transition-fast) !important;
 }
-.stApp:has(#leadlift-signin-root) .stForm button[data-testid="stBaseButton-primary"]:hover {
+.stForm:has(input[autocomplete="username"]) button[data-testid="stBaseButton-primaryFormSubmit"]:hover {
     background: var(--btn-primary-hover) !important;
     border-color: var(--btn-primary-hover) !important;
 }
-.stApp:has(#leadlift-signin-root) .stForm button[data-testid="stBaseButton-primary"]:focus-visible {
+.stForm:has(input[autocomplete="username"]) button[data-testid="stBaseButton-primaryFormSubmit"]:focus-visible {
     outline: none;
     box-shadow: 0 0 0 3px var(--btn-primary-focus-ring);
 }
 
 /* Form elements inside stForm */
-.stApp:has(#leadlift-signin-root) .stForm .stTextInput > div > div > input {
-    height: 44px !important;
+.stForm:has(input[autocomplete="username"]) .stTextInput > div > div > input {
+    height: 42px !important;
     font-size: var(--size-md) !important;
     padding: 0 var(--space-3) !important;
     border-radius: var(--radius-md) !important;
@@ -223,46 +278,64 @@ def render_sign_in_page(auth) -> None:
     color: var(--input-text) !important;
     transition: border-color var(--transition-fast), box-shadow var(--transition-fast) !important;
 }
-.stApp:has(#leadlift-signin-root) .stForm .stTextInput > div > div > input:focus {
+.stForm:has(input[autocomplete="username"]) .stTextInput > div > div > input:focus {
     border-color: var(--input-focus-border) !important;
     box-shadow: 0 0 0 3px var(--input-focus-ring) !important;
     outline: none !important;
 }
-.stApp:has(#leadlift-signin-root) .stForm .stTextInput label {
+.stForm:has(input[autocomplete="username"]) .stTextInput label {
     font-size: var(--size-sm) !important;
     font-weight: var(--weight-semibold) !important;
     color: var(--text-primary) !important;
     margin-bottom: var(--space-1) !important;
 }
-.stApp:has(#leadlift-signin-root) .stForm .stCheckbox {
-    margin: var(--space-1) 0 var(--space-2) !important;
+.stForm:has(input[autocomplete="username"]) .stCheckbox {
+    margin: var(--space-2) 0 !important;
 }
-.stApp:has(#leadlift-signin-root) .stForm .stCheckbox label {
+.stForm:has(input[autocomplete="username"]) .stCheckbox label {
     font-size: var(--size-sm) !important;
     color: var(--text-secondary) !important;
+}
+
+/* Reduce spacing inside form */
+.stForm:has(input[autocomplete="username"]) {
+    padding: var(--space-6) !important;
+}
+
+.stForm:has(input[autocomplete="username"]) .stTextInput {
+    margin-bottom: var(--space-2) !important;
+}
+
+.stForm:has(input[autocomplete="username"]) .stTextInput > div {
+    margin-bottom: 0 !important;
+}
+
+/* Hide the external Streamlit checkbox (we use custom JS toggle) */
+.stCheckbox[data-testid="stCheckbox-leadlift_show_password"] {
+    display: none !important;
 }
 
 /* Brand and text styles */
 .leadlift-signin-brand {
     text-align: center;
-    margin-bottom: var(--space-5);
+    margin-bottom: var(--space-4);
 }
 
 .leadlift-signin-logo {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 48px;
-    height: 48px;
+    width: 44px;
+    height: 44px;
     background: var(--brand-professional-blue);
     border-radius: var(--radius-xl);
-    margin: 0 auto var(--space-4);
+    margin: 0 auto var(--space-3);
     box-shadow: var(--shadow-md);
 }
 
 .leadlift-signin-logo svg {
-    width: 28px;
-    height: 28px;
+    width: 26px;
+    height: 26px;
 }
 
 .leadlift-signin-title {
@@ -287,19 +360,43 @@ def render_sign_in_page(auth) -> None:
     font-size: var(--size-sm);
     line-height: var(--line-normal);
     color: var(--text-secondary);
-    margin: 0 0 var(--space-5);
+    margin: 0 0 var(--space-4);
+}
+
+/* Custom show password checkbox (replaces Streamlit checkbox) */
+.leadlift-show-password {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: var(--space-2) 0 var(--space-3) !important;
+    font-size: var(--size-sm);
+    color: var(--text-secondary);
+    cursor: pointer;
+    user-select: none;
+}
+.leadlift-show-password input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--brand-professional-blue);
+    flex-shrink: 0;
+}
+.leadlift-show-password label {
+    cursor: pointer;
+    font-size: var(--size-sm);
+    color: var(--text-secondary);
+    margin: 0;
 }
 
 /* Footer and security */
 .leadlift-signin-footer {
-    margin-top: var(--space-4);
+    margin-top: var(--space-3);
     text-align: center;
     font-size: var(--size-sm);
     color: var(--text-muted);
 }
 
 .leadlift-signin-security {
-    margin-top: var(--space-5);
+    margin-top: var(--space-4);
     text-align: center;
     font-size: var(--size-xs);
     color: var(--text-muted);
@@ -308,7 +405,7 @@ def render_sign_in_page(auth) -> None:
 }
 
 .leadlift-signin-copyright {
-    margin-top: var(--space-3);
+    margin-top: var(--space-2);
     text-align: center;
     font-size: var(--size-xs);
     color: var(--text-muted);
@@ -317,14 +414,8 @@ def render_sign_in_page(auth) -> None:
 
 /* Responsive */
 @media (max-width: 639px) {
-    .leadlift-signin-page {
-        padding: var(--space-4) var(--space-3);
-        align-items: flex-start;
-        min-height: auto;
-        padding-top: 5vh;
-    }
-    .stApp:has(#leadlift-signin-root) .stForm {
-        padding: var(--space-5);
+    .stForm:has(input[autocomplete="username"]) {
+        padding: var(--space-4) !important;
         border-radius: var(--radius-xl);
         width: 100%;
         max-width: none;
@@ -337,43 +428,34 @@ def render_sign_in_page(auth) -> None:
         margin: 0 0 var(--space-1);
     }
     .leadlift-signin-subtitle {
-        margin: 0 0 var(--space-5);
+        margin: 0 0 var(--space-4);
         font-size: var(--size-sm);
     }
-    .stApp:has(#leadlift-signin-root) .stForm .stTextInput > div > div > input {
-        height: 44px !important;
+    .stForm:has(input[autocomplete="username"]) .stTextInput > div > div > input {
+        height: 42px !important;
     }
-    .stApp:has(#leadlift-signin-root) .stForm .stCheckbox {
-        margin: var(--space-1) 0 !important;
-    }
-    .stApp:has(#leadlift-signin-root) .stForm button[data-testid="stBaseButton-primary"] {
-        height: 44px !important;
-        margin-top: var(--space-1) !important;
+    .stForm:has(input[autocomplete="username"]) button[data-testid="stBaseButton-primaryFormSubmit"] {
+        height: 42px !important;
+        margin-top: var(--space-2) !important;
     }
     .leadlift-signin-footer {
-        margin-top: var(--space-4);
+        margin-top: var(--space-3);
         font-size: var(--size-xs);
     }
     .leadlift-signin-security {
-        margin-top: var(--space-4);
-        padding-top: var(--space-3);
+        margin-top: var(--space-3);
+        padding-top: var(--space-2);
         font-size: var(--size-xs);
     }
     .leadlift-signin-copyright {
-        margin-top: var(--space-2);
+        margin-top: var(--space-1);
         font-size: var(--size-xs);
     }
 }
 
 @media (max-height: 700px) {
-    .leadlift-signin-page {
-        padding: var(--space-4) var(--space-3);
-        align-items: flex-start;
-        min-height: auto;
-        padding-top: 5vh;
-    }
-    .stApp:has(#leadlift-signin-root) .stForm {
-        padding: var(--space-5);
+    .stForm:has(input[autocomplete="username"]) {
+        padding: var(--space-4) !important;
     }
     .leadlift-signin-brand {
         margin-bottom: var(--space-3);
@@ -382,24 +464,21 @@ def render_sign_in_page(auth) -> None:
         margin: 0 0 var(--space-1);
     }
     .leadlift-signin-subtitle {
-        margin: 0 0 var(--space-4);
+        margin: 0 0 var(--space-3);
     }
-    .stApp:has(#leadlift-signin-root) .stForm .stTextInput > div > div > input {
-        height: 44px !important;
-    }
-    .stApp:has(#leadlift-signin-root) .stForm button[data-testid="stBaseButton-primary"] {
-        height: 44px !important;
-        margin-top: var(--space-1) !important;
+    .stForm:has(input[autocomplete="username"]) button[data-testid="stBaseButton-primaryFormSubmit"] {
+        height: 42px !important;
+        margin-top: var(--space-2) !important;
     }
     .leadlift-signin-footer {
-        margin-top: var(--space-3);
+        margin-top: var(--space-2);
     }
     .leadlift-signin-security {
-        margin-top: var(--space-4);
-        padding-top: var(--space-3);
+        margin-top: var(--space-3);
+        padding-top: var(--space-2);
     }
     .leadlift-signin-copyright {
-        margin-top: var(--space-2);
+        margin-top: var(--space-1);
     }
 }
 </style>
@@ -415,16 +494,7 @@ def render_sign_in_page(auth) -> None:
 </svg>
 """
 
-    st.markdown(
-        f"""
-<div class="leadlift-signin-page" id="leadlift-signin-root">
-""",
-        unsafe_allow_html=True,
-    )
-
-    show_password = st.checkbox("Show password", key="leadlift_show_password")
     with st.form("leadlift_login_form", clear_on_submit=False):
-        st.markdown('<div class="leadlift-signin-card">', unsafe_allow_html=True)
         st.markdown(
             f"""
             <div class="leadlift-signin-brand">
@@ -436,21 +506,41 @@ def render_sign_in_page(auth) -> None:
 """,
             unsafe_allow_html=True,
         )
-        username = st.text_input("Username", max_chars=128, autocomplete="username")
+        username = st.text_input("Username", max_chars=128, autocomplete="username", key="leadlift_username_input")
         password = st.text_input(
             "Password",
-            type="default" if show_password else "password",
+            type="password",
             max_chars=1024,
             autocomplete="current-password",
+            key="leadlift_password_input",
         )
+        
+        # Custom show password checkbox with JavaScript toggle
+        st.markdown("""
+<div class="leadlift-show-password">
+    <input type="checkbox" id="leadlift_show_password_custom" onchange="togglePasswordVisibility()">
+    <label for="leadlift_show_password_custom">Show password</label>
+</div>
+<script>
+function togglePasswordVisibility() {
+    const checkbox = document.getElementById('leadlift_show_password_custom');
+    const passwordInput = document.querySelector('input[key="leadlift_password_input"]');
+    if (passwordInput) {
+        passwordInput.type = checkbox.checked ? 'text' : 'password';
+    }
+}
+</script>
+""", unsafe_allow_html=True)
+        
         submitted = st.form_submit_button("Sign in", type="primary", width="stretch")
-        st.markdown('</div>', unsafe_allow_html=True)
 
     if submitted and not st.session_state.get("leadlift_authenticating", False):
         st.session_state["leadlift_authenticating"] = True
         try:
             with st.spinner("Verifying sign-in…"):
-                accepted = auth.login(username, password) is True
+                # Get password from the form input (session state)
+                password_value = st.session_state.get("leadlift_password_input", "")
+                accepted = auth.login(st.session_state.get("leadlift_username_input", ""), password_value) is True
         except Exception:
             accepted = False
         finally:
@@ -473,5 +563,3 @@ def render_sign_in_page(auth) -> None:
         '<div class="leadlift-signin-copyright">LEADLIFT · Intelligent lead management</div>',
         unsafe_allow_html=True,
     )
-
-    st.markdown("</div>", unsafe_allow_html=True)
