@@ -129,82 +129,9 @@ def inquiry_summary_card(
 def render_sign_in_page(auth) -> None:
     """Render the redesigned professional sign-in page with viewport-centered form."""
 
-    # JavaScript to apply login page layout - using components.html for reliable execution
-    import streamlit.components.v1 as components
-    components.html("""
-<script>
-(function() {
-    function applyLoginLayout() {
-        const forms = window.parent.document.querySelectorAll('.stForm');
-        let found = false;
-        forms.forEach(function(form) {
-            if (form.querySelector('input[autocomplete="username"]')) {
-                found = true;
-                // Add class to .stApp for CSS targeting
-                const stApp = window.parent.document.querySelector('.stApp');
-                if (stApp) {
-                    stApp.classList.add('leadlift-login-page');
-                }
-                
-                // Hide sidebar and header
-                const sidebar = window.parent.document.querySelector('[data-testid="stSidebar"]');
-                if (sidebar) sidebar.style.display = 'none';
-                const header = window.parent.document.querySelector('[data-testid="stHeader"]');
-                if (header) header.style.display = 'none';
-                const mainBlock = window.parent.document.querySelector('[data-testid="stMainBlockContainer"]');
-                if (mainBlock) {
-                    mainBlock.style.maxWidth = '100%';
-                    mainBlock.style.padding = '0';
-                }
-                const main = window.parent.document.querySelector('.main');
-                if (main) {
-                    main.style.padding = '0';
-                    main.style.maxWidth = '100%';
-                }
-                const appFirstDiv = window.parent.document.querySelector('.stApp > div:first-child');
-                if (appFirstDiv) appFirstDiv.style.padding = '0';
-                
-                // Hide external checkbox
-                const extCheckbox = window.parent.document.querySelector('.stCheckbox[data-testid="stCheckbox-leadlift_show_password"]');
-                if (extCheckbox) extCheckbox.style.display = 'none';
-            }
-        });
-        return found;
-    }
-    
-    // Run immediately and retry until found
-    function retryApply() {
-        if (!applyLoginLayout()) {
-            setTimeout(retryApply, 100);
-        }
-    }
-    
-    // Run immediately and retry
-    retryApply();
-    // Also run on DOMContentLoaded
-    document.addEventListener('DOMContentLoaded', function() {
-        retryApply();
-    });
-    // Watch for dynamic changes
-    const observer = new MutationObserver(function() {
-        retryApply();
-    });
-    observer.observe(window.parent.document.body, { childList: true, subtree: true });
-})();
-
-function togglePasswordVisibility() {
-    const checkbox = window.parent.document.getElementById('leadlift_show_password_custom');
-    const passwordInput = window.parent.document.querySelector('input[key="leadlift_password_input"]');
-    if (passwordInput) {
-        passwordInput.type = checkbox.checked ? 'text' : 'password';
-    }
-}
-</script>
-""", height=0, width=0)
-
     st.markdown("""
 <style>
-/* Center the block-container when login page class is present */
+/* Center the block-container when login form is present */
 .stApp.leadlift-login-page .block-container {
     min-height: 100vh !important;
     display: flex !important;
@@ -215,6 +142,16 @@ function togglePasswordVisibility() {
     box-sizing: border-box !important;
     max-width: 100% !important;
     padding: 0 !important;
+}
+
+/* Also center the direct child (stVerticalBlock) - target the first one which is the main content */
+.stApp.leadlift-login-page .block-container > .stVerticalBlock:first-child {
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+    align-items: center !important;
+    width: 100% !important;
+    min-height: 100% !important;
 }
 
 /* Hide sidebar and header on login page */
@@ -232,6 +169,11 @@ function togglePasswordVisibility() {
     padding: 0 !important;
 }
 
+/* Hide the external Streamlit checkbox (we use native eye icon) */
+.stCheckbox[data-testid="stCheckbox-leadlift_show_password"] {
+    display: none !important;
+}
+
 /* Sign-in page styles for form with username input */
 .stForm:has(input[autocomplete="username"]) {
     width: 100%;
@@ -241,7 +183,7 @@ function togglePasswordVisibility() {
     border-radius: var(--radius-2xl);
     padding: var(--space-6);
     box-shadow: var(--shadow-lg);
-    margin: 0;
+    margin: 0 auto !important;
     flex-shrink: 0;
 }
 
@@ -310,7 +252,7 @@ function togglePasswordVisibility() {
     margin-bottom: 0 !important;
 }
 
-/* Hide the external Streamlit checkbox (we use custom JS toggle) */
+/* Hide the external Streamlit checkbox (we use native eye icon) */
 .stCheckbox[data-testid="stCheckbox-leadlift_show_password"] {
     display: none !important;
 }
@@ -363,38 +305,7 @@ function togglePasswordVisibility() {
     margin: 0 0 var(--space-4);
 }
 
-/* Custom show password checkbox (replaces Streamlit checkbox) */
-.leadlift-show-password {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    margin: var(--space-2) 0 var(--space-3) !important;
-    font-size: var(--size-sm);
-    color: var(--text-secondary);
-    cursor: pointer;
-    user-select: none;
-}
-.leadlift-show-password input[type="checkbox"] {
-    width: 18px;
-    height: 18px;
-    accent-color: var(--brand-professional-blue);
-    flex-shrink: 0;
-}
-.leadlift-show-password label {
-    cursor: pointer;
-    font-size: var(--size-sm);
-    color: var(--text-secondary);
-    margin: 0;
-}
-
 /* Footer and security */
-.leadlift-signin-footer {
-    margin-top: var(--space-3);
-    text-align: center;
-    font-size: var(--size-sm);
-    color: var(--text-muted);
-}
-
 .leadlift-signin-security {
     margin-top: var(--space-4);
     text-align: center;
@@ -438,10 +349,6 @@ function togglePasswordVisibility() {
         height: 42px !important;
         margin-top: var(--space-2) !important;
     }
-    .leadlift-signin-footer {
-        margin-top: var(--space-3);
-        font-size: var(--size-xs);
-    }
     .leadlift-signin-security {
         margin-top: var(--space-3);
         padding-top: var(--space-2);
@@ -469,9 +376,6 @@ function togglePasswordVisibility() {
     .stForm:has(input[autocomplete="username"]) button[data-testid="stBaseButton-primaryFormSubmit"] {
         height: 42px !important;
         margin-top: var(--space-2) !important;
-    }
-    .leadlift-signin-footer {
-        margin-top: var(--space-2);
     }
     .leadlift-signin-security {
         margin-top: var(--space-3);
@@ -515,32 +419,22 @@ function togglePasswordVisibility() {
             key="leadlift_password_input",
         )
         
-        # Custom show password checkbox with JavaScript toggle
-        st.markdown("""
-<div class="leadlift-show-password">
-    <input type="checkbox" id="leadlift_show_password_custom" onchange="togglePasswordVisibility()">
-    <label for="leadlift_show_password_custom">Show password</label>
-</div>
-<script>
-function togglePasswordVisibility() {
-    const checkbox = document.getElementById('leadlift_show_password_custom');
-    const passwordInput = document.querySelector('input[key="leadlift_password_input"]');
-    if (passwordInput) {
-        passwordInput.type = checkbox.checked ? 'text' : 'password';
-    }
-}
-</script>
-""", unsafe_allow_html=True)
-        
-        submitted = st.form_submit_button("Sign in", type="primary", width="stretch")
+        # Use form_submit_button but capture values via JS before submit
+        submitted = st.form_submit_button("Sign in", type="primary", width="stretch", key="leadlift_signin_submit")
 
+    # Handle form submission (using regular button instead of form_submit_button)
     if submitted and not st.session_state.get("leadlift_authenticating", False):
         st.session_state["leadlift_authenticating"] = True
         try:
             with st.spinner("Verifying sign-in…"):
                 # Get password from the form input (session state)
+                username_value = st.session_state.get("leadlift_username_input", "")
                 password_value = st.session_state.get("leadlift_password_input", "")
-                accepted = auth.login(st.session_state.get("leadlift_username_input", ""), password_value) is True
+                st.write(f"DEBUG: username='{username_value}', password_len={len(password_value)}")
+                st.write(f"DEBUG: session_state keys: {list(st.session_state.keys())}")
+                st.write(f"DEBUG: password in session_state: {'leadlift_password_input' in st.session_state}")
+                accepted = auth.login(username_value, password_value) is True
+                st.write(f"DEBUG: auth result={accepted}")
         except Exception:
             accepted = False
         finally:
@@ -548,11 +442,6 @@ function togglePasswordVisibility() {
         if accepted:
             st.rerun()
         st.error("Sign-in failed. Check the credentials and OS keyring availability.", icon="⚠️")
-
-    st.markdown(
-        '<div class="leadlift-signin-footer">First time here? Provision the local administrator from PowerShell with <code>python run.py create-admin</code>.</div>',
-        unsafe_allow_html=True,
-    )
 
     st.markdown(
         '<div class="leadlift-signin-security">Protected local workspace · Secure authentication</div>',
@@ -563,3 +452,116 @@ function togglePasswordVisibility() {
         '<div class="leadlift-signin-copyright">LEADLIFT · Intelligent lead management</div>',
         unsafe_allow_html=True,
     )
+
+
+# JavaScript to apply login page layout - adds leadlift-login-page class to .stApp
+import streamlit.components.v1 as components
+components.html("""
+<script>
+console.log('LEADLIFT login script: START');
+(function() {
+    function applyLoginLayout() {
+        console.log('LEADLIFT login script: applyLoginLayout called');
+        const forms = window.parent.document.querySelectorAll('.stForm');
+        console.log('LEADLIFT login script: found forms:', forms.length);
+        let found = false;
+        forms.forEach(function(form) {
+            if (form.querySelector('input[autocomplete="username"]')) {
+                found = true;
+                console.log('LEADLIFT login script: found login form');
+                // Add class to .stApp for CSS targeting
+                const stApp = window.parent.document.querySelector('.stApp');
+                if (stApp) {
+                    stApp.classList.add('leadlift-login-page');
+                    console.log('LEADLIFT login script: added leadlift-login-page class to .stApp');
+                }
+                
+                // Hide sidebar and header
+                const sidebar = window.parent.document.querySelector('[data-testid="stSidebar"]');
+                if (sidebar) { sidebar.style.display = 'none'; console.log('LEADLIFT login script: hid sidebar'); }
+                const header = window.parent.document.querySelector('[data-testid="stHeader"]');
+                if (header) { header.style.display = 'none'; console.log('LEADLIFT login script: hid header'); }
+                const mainBlock = window.parent.document.querySelector('[data-testid="stMainBlockContainer"]');
+                if (mainBlock) {
+                    mainBlock.style.maxWidth = '100%';
+                    mainBlock.style.padding = '0';
+                    console.log('LEADLIFT login script: styled mainBlock');
+                }
+                const main = window.parent.document.querySelector('.main');
+                if (main) {
+                    main.style.padding = '0';
+                    main.style.maxWidth = '100%';
+                    console.log('LEADLIFT login script: styled main');
+                }
+                const appFirstDiv = window.parent.document.querySelector('.stApp > div:first-child');
+                if (appFirstDiv) { appFirstDiv.style.padding = '0'; console.log('LEADLIFT login script: styled appFirstDiv'); }
+                
+                // CRITICAL: Directly set styles on block-container with !important
+                const blockContainer = window.parent.document.querySelector('.block-container');
+                if (blockContainer) {
+                    blockContainer.style.setProperty('min-height', '100vh', 'important');
+                    blockContainer.style.setProperty('display', 'flex', 'important');
+                    blockContainer.style.setProperty('flex-direction', 'column', 'important');
+                    blockContainer.style.setProperty('justify-content', 'center', 'important');
+                    blockContainer.style.setProperty('align-items', 'center', 'important');
+                    blockContainer.style.setProperty('padding', '0', 'important');
+                    blockContainer.style.setProperty('box-sizing', 'border-box', 'important');
+                    blockContainer.style.setProperty('max-width', '100%', 'important');
+                    console.log('LEADLIFT login script: styled blockContainer');
+                }
+                
+                // Also center the direct child (stVerticalBlock)
+                const stVerticalBlocks = window.parent.document.querySelectorAll('.block-container > .stVerticalBlock');
+                console.log('LEADLIFT login script: found stVerticalBlocks:', stVerticalBlocks.length);
+                if (stVerticalBlocks.length > 0) {
+                    const firstVerticalBlock = stVerticalBlocks[0];
+                    firstVerticalBlock.style.setProperty('display', 'flex', 'important');
+                    firstVerticalBlock.style.setProperty('flex-direction', 'column', 'important');
+                    firstVerticalBlock.style.setProperty('justify-content', 'center', 'important');
+                    firstVerticalBlock.style.setProperty('align-items', 'center', 'important');
+                    firstVerticalBlock.style.setProperty('width', '100%', 'important');
+                    firstVerticalBlock.style.setProperty('min-height', '100%', 'important');
+                    console.log('LEADLIFT login script: styled first stVerticalBlock');
+                }
+                
+                // Hide external checkbox
+                const extCheckbox = window.parent.document.querySelector('.stCheckbox[data-testid="stCheckbox-leadlift_show_password"]');
+                if (extCheckbox) { extCheckbox.style.display = 'none'; console.log('LEADLIFT login script: hid checkbox'); }
+            }
+        });
+        return found;
+    }
+    
+    // Run immediately and retry until found
+    function retryApply() {
+        if (!applyLoginLayout()) {
+            setTimeout(retryApply, 100);
+        }
+    }
+    
+    // Run immediately and retry
+    console.log('LEADLIFT login script: starting retryApply');
+    retryApply();
+    // Also run on DOMContentLoaded
+    document.addEventListener('DOMContentLoaded', function() {
+        console.log('LEADLIFT login script: DOMContentLoaded');
+        retryApply();
+    });
+    // Watch for dynamic changes
+    const observer = new MutationObserver(function() {
+        console.log('LEADLIFT login script: MutationObserver triggered');
+        retryApply();
+    });
+    observer.observe(window.parent.document.body, { childList: true, subtree: true });
+    console.log('LEADLIFT login script: observer started');
+})();
+
+function togglePasswordVisibility() {
+    const checkbox = window.parent.document.getElementById('leadlift_show_password_custom');
+    const passwordInput = window.parent.document.querySelector('input[key="leadlift_password_input"]');
+    if (passwordInput) {
+        passwordInput.type = checkbox.checked ? 'text' : 'password';
+    }
+}
+</script>
+""", height=0, width=0)
