@@ -162,6 +162,10 @@ def isolated_database(
     try:
         yield db_path
     finally:
+        # Force garbage collection to close any open DB connections
+        import gc
+        gc.collect()
+
         # Restore settings first so no code path can observe a dangling
         # temporary database path after teardown.
         monkeypatch.undo()

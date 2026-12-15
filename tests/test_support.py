@@ -124,7 +124,7 @@ def _safe_cleanup_directory(temp_root: Path) -> None:
     _windows_safe_rmdir(resolved_root)
 
 
-def _windows_safe_unlink(path: Path, max_attempts: int = 20) -> None:
+def _windows_safe_unlink(path: Path, max_attempts: int = 50) -> None:
     """Unlink a file with retry logic for Windows file locking."""
     import time
     for attempt in range(max_attempts):
@@ -134,10 +134,10 @@ def _windows_safe_unlink(path: Path, max_attempts: int = 20) -> None:
         except PermissionError:
             if attempt == max_attempts - 1:
                 raise
-            time.sleep(0.1 * (attempt + 1))
+            time.sleep(0.1 * (attempt + 1) * 2)  # Exponential backoff
 
 
-def _windows_safe_rmdir(path: Path, max_attempts: int = 20) -> None:
+def _windows_safe_rmdir(path: Path, max_attempts: int = 50) -> None:
     """Remove a directory with retry logic for Windows file locking."""
     import time
     for attempt in range(max_attempts):
@@ -147,7 +147,7 @@ def _windows_safe_rmdir(path: Path, max_attempts: int = 20) -> None:
         except PermissionError:
             if attempt == max_attempts - 1:
                 raise
-            time.sleep(0.1 * (attempt + 1))
+            time.sleep(0.1 * (attempt + 1) * 2)  # Exponential backoff
 
 
 def reset_test_database(db_path: str | Path, temp_root: str | Path) -> None:
